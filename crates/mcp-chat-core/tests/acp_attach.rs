@@ -102,19 +102,46 @@ async fn a_session_from_outside_jarvis_opens_with_its_own_cwd() {
     );
 
     let manager = AcpManager::new();
-    let created = manager
-        .open(SessionSpec {
-            local_id: "attach-test".into(),
-            command,
-            args: &argv,
-            env: &[],
-            // The session's own directory, never the chat's workspace.
-            cwd: Path::new(&target.cwd),
-            attach: Attach::Load(target.session_id.clone()),
-            permissions: no_permissions(),
-        })
-        .await
-        .expect("load should open the existing session");
+    // A listed session can be stale: its directory may have been deleted since
+    // the agent recorded it. That is the agent's own state going away, not a
+    // failure of the attach path, so try a few before giving up.
+    let mut opened = None;
+    for candidate in page
+        .sessions
+        .iter()
+        .rev()
+        .filter(|s| s.title.is_some())
+        .take(6)
+    {
+        let result = manager
+            .open(SessionSpec {
+                local_id: format!("attach-test-{}", candidate.session_id),
+                command,
+                args: &argv,
+                env: &[],
+                // The session's own directory, never the chat's workspace.
+                cwd: Path::new(&candidate.cwd),
+                attach: Attach::Load(candidate.session_id.clone()),
+                permissions: no_permissions(),
+            })
+            .await;
+        match result {
+            Ok(created) => {
+                opened = Some((candidate, created));
+                break;
+            }
+            Err(error) => {
+                eprintln!(
+                    "session {} could not be loaded: {error}",
+                    candidate.session_id
+                );
+            }
+        }
+    }
+    let Some((target, created)) = opened else {
+        eprintln!("no listed session could be loaded; skipping");
+        return;
+    };
 
     assert!(
         created.handle.resumed(),

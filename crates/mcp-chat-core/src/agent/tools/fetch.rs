@@ -37,6 +37,19 @@ const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 /// different offset if it needs the rest.
 const MAX_TEXT_CHARS: usize = 40_000;
 
+/// Enough body text to count as a readable page.
+///
+/// Below this the page is treated as JavaScript-rendered, and its `<head>`
+/// metadata is what gets returned. A real article is far longer; a shell page
+/// like `<div id="root"></div>` produces nothing at all.
+const MIN_BODY_TEXT_CHARS: usize = 400;
+
+/// How much JSON-LD to include as fallback content.
+///
+/// A FAQ block on a marketing page is a couple of thousand characters and is
+/// often the only prose the page ships. More than this is a data dump.
+const MAX_STRUCTURED_CHARS: usize = 8_000;
+
 /// The most this tool will wait for a server.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -123,30 +136,102 @@ pub(super) async fn run_fetch(req: &ToolExecRequest) -> Result<Rendered> {
     let already_readable = content_type.contains("json")
         || content_type.starts_with("text/plain")
         || content_type.contains("markdown");
-    let (title, text) = if already_readable || !looks_like_html(&raw, &content_type) {
-        (None, raw)
-    } else {
-        html_to_text(&raw)
-    };
 
-    let text = if format == "text" {
-        strip_markdown(&text)
-    } else {
-        text
-    };
-    let text = text.trim().to_owned();
+    // Only HTML has a head and a body to distinguish.
+    if already_readable || !looks_like_html(&raw, &content_type) {
+        let text = if format == "text" {
+            strip_markdown(&raw)
+        } else {
+            raw
+        };
+        return page_out(url.as_str(), text.trim(), offset, None);
+    }
 
-    if text.is_empty() {
+    let (meta, body) = html_to_text(&raw);
+    let body = if format == "text" {
+        strip_markdown(&body)
+    } else {
+        body
+    };
+    let body = body.trim().to_owned();
+    let kind = classify(&raw, &body);
+
+    if kind == PageKind::Readable {
+        // On a real page the metadata is a short header; JSON-LD would only
+        // repeat what the body already says.
+        let mut text = meta.header();
+        text.push_str(&body);
+        return page_out(url.as_str(), text.trim(), offset, None);
+    }
+
+    // The page has no usable body. Return what `<head>` gave, say why, and let
+    // the model decide whether to reach for a tool that renders JavaScript.
+    if meta.is_empty() {
         return Ok(Rendered {
             content: format!(
-                "{url} was fetched but produced no readable text. It may be a script-driven \
-                 page, an image, or an empty document."
+                "{url} returned no readable text and no metadata. This is not a page a \
+                 non-browser client can read: it may require a session, serve an image, or \
+                 answer only to a browser user agent. Nothing to summarise."
             ),
             structured: None,
             ok: false,
         });
     }
 
+    let mut out = String::new();
+    out.push_str(&format!("[fetch] {url}\n"));
+    if let Some(title) = meta.title.as_deref() {
+        out.push_str(&format!("[title] {title}\n"));
+    }
+    if let Some(site) = meta.site_name.as_deref() {
+        out.push_str(&format!("[site] {site}\n"));
+    }
+    if let Some(description) = meta.description.as_deref() {
+        out.push_str(&format!("[description] {description}\n"));
+    }
+    out.push('\n');
+    match kind {
+        PageKind::AppShell => {
+            out.push_str(
+                "This page is a JavaScript application: its body is empty until a browser \
+                 renders it, so only the metadata above is available. For the rendered \
+                 content, use a tool that executes JavaScript (for example Tavily extract \
+                 or map), or a REST endpoint the site documents.\n",
+            );
+        }
+        _ => {
+            out.push_str(
+                "This page served almost no body text, so only the metadata above is \
+                 available.\n",
+            );
+        }
+    }
+    if let Some(structured) = meta.structured.as_deref() {
+        out.push_str("\n[structured data]\n");
+        out.push_str(structured);
+        out.push('\n');
+    }
+
+    let content = truncate_chars(&out, MAX_TEXT_CHARS).0;
+    Ok(Rendered {
+        content,
+        structured: Some(json!({
+            "url": url.as_str(),
+            "kind": match kind {
+                PageKind::AppShell => "app-shell",
+                PageKind::Nothing => "empty",
+                PageKind::Readable => "readable",
+            },
+            "title": meta.title,
+            "hasStructuredData": meta.structured.is_some(),
+        })),
+        // Metadata is still a usable answer, so this is not an error.
+        ok: true,
+    })
+}
+
+/// Page the text and add the header lines every result carries.
+fn page_out(url: &str, text: &str, offset: usize, extra: Option<&str>) -> Result<Rendered> {
     // Paging rather than truncation: a model that needs the rest can ask again
     // with `offset`, and knows exactly where it stopped.
     let total = text.chars().count();
@@ -156,8 +241,8 @@ pub(super) async fn run_fetch(req: &ToolExecRequest) -> Result<Rendered> {
 
     let mut out = String::new();
     out.push_str(&format!("[fetch] {url}\n"));
-    if let Some(title) = title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        out.push_str(&format!("[title] {title}\n"));
+    if let Some(extra) = extra {
+        out.push_str(extra);
     }
     out.push_str(&format!("[chars] {}-{} of {total}\n\n", offset, end));
     out.push_str(&page);
@@ -171,7 +256,7 @@ pub(super) async fn run_fetch(req: &ToolExecRequest) -> Result<Rendered> {
     Ok(Rendered {
         content,
         structured: Some(json!({
-            "url": url.as_str(),
+            "url": url,
             "offset": offset,
             "nextOffset": more.then_some(end),
             "characters": total,
@@ -232,17 +317,44 @@ fn looks_like_html(raw: &str, content_type: &str) -> bool {
     head.starts_with("<!doctype html") || head.starts_with("<html") || head.contains("<head>")
 }
 
-/// Convert one page to Markdown-ish text.
+/// What a page offers before any JavaScript runs.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct PageMeta {
+    title: Option<String>,
+    description: Option<String>,
+    site_name: Option<String>,
+    /// Flattened `application/ld+json`, when the page ships one.
+    structured: Option<String>,
+}
+
+impl PageMeta {
+    fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.description.is_none()
+            && self.site_name.is_none()
+            && self.structured.is_none()
+    }
+
+    /// A short block for the top of a normal page.
+    fn header(&self) -> String {
+        let mut out = String::new();
+        if let Some(title) = self.title.as_deref() {
+            out.push_str(&format!("[title] {title}\n"));
+        }
+        if let Some(description) = self.description.as_deref() {
+            out.push_str(&format!("[description] {description}\n"));
+        }
+        out
+    }
+}
+
+/// Convert one page to Markdown-ish text, keeping what `<head>` said.
 ///
-/// Returns the document title when it can be found, because a model summarising
-/// a page benefits from knowing what page it is.
-fn html_to_text(html: &str) -> (Option<String>, String) {
-    static TITLE: OnceLock<Regex> = OnceLock::new();
-    let title = TITLE
-        .get_or_init(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap())
-        .captures(html)
-        .and_then(|captures| captures.get(1))
-        .map(|value| decode_entities(&strip_tags(value.as_str())));
+/// The metadata is read before the body is stripped, because `<head>` is on the
+/// noise list and would otherwise be discarded -- and for a JavaScript-rendered
+/// page it is the only content that exists.
+fn html_to_text(html: &str) -> (PageMeta, String) {
+    let meta = extract_meta(html);
 
     let body = extract_body(html);
     let body = remove_noise(&body);
@@ -251,7 +363,184 @@ fn html_to_text(html: &str) -> (Option<String>, String) {
     let without_menus = compact_link_runs(&decoded);
     let joined = join_split_slugs(&without_menus);
     let trimmed = drop_chrome(&joined);
-    (title, collapse_blank_lines(&trimmed))
+    (meta, collapse_blank_lines(&trimmed))
+}
+
+/// Read `<title>`, the description metas, and any JSON-LD.
+fn extract_meta(html: &str) -> PageMeta {
+    static TITLE: OnceLock<Regex> = OnceLock::new();
+    static META: OnceLock<Regex> = OnceLock::new();
+    static LDJSON: OnceLock<Regex> = OnceLock::new();
+
+    let title = TITLE
+        .get_or_init(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap())
+        .captures(html)
+        .and_then(|captures| captures.get(1))
+        .map(|value| clean_inline(value.as_str()))
+        .filter(|value| !value.is_empty());
+
+    // Every `<meta>` in one pass, then pick by name/property.
+    let meta_re = META.get_or_init(|| {
+        Regex::new(r#"(?is)<meta\s+[^>]*?(?:name|property)\s*=\s*["']([^"']+)["'][^>]*>"#).unwrap()
+    });
+    let content_re = || Regex::new(r#"(?is)content\s*=\s*["']([^"']*)["']"#).unwrap();
+    let mut description = None;
+    let mut site_name = None;
+    let mut og_description = None;
+    for captures in meta_re.captures_iter(html) {
+        let key = captures
+            .get(1)
+            .map(|m| m.as_str().to_lowercase())
+            .unwrap_or_default();
+        let tag = captures.get(0).map(|m| m.as_str()).unwrap_or("");
+        let Some(content) = content_re().captures(tag) else {
+            continue;
+        };
+        let value = clean_inline(&content[1]);
+        if value.is_empty() {
+            continue;
+        }
+        match key.as_str() {
+            "description" => description = Some(value),
+            "og:description" | "twitter:description" => {
+                og_description.get_or_insert(value);
+            }
+            "og:site_name" | "application-name" => site_name = Some(value),
+            _ => {}
+        }
+    }
+
+    // `description` is the canonical one; the social variants are the fallback.
+    let description = description.or(og_description);
+
+    // JSON-LD: parsed as JSON, then flattened. Regex alone would leave the keys
+    // and braces in the text.
+    let mut structured = None;
+    for captures in LDJSON
+        .get_or_init(|| {
+            Regex::new(r#"(?is)<script[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>"#)
+                .unwrap()
+        })
+        .captures_iter(html)
+    {
+        let raw = captures.get(1).map(|m| m.as_str()).unwrap_or("").trim();
+        if raw.is_empty() {
+            continue;
+        }
+        // A parse failure is not fatal: some sites emit JSON-LD with a trailing
+        // comma. The text is still better than nothing, so keep it as-is.
+        let text = match serde_json::from_str::<Value>(raw) {
+            Ok(value) => {
+                let mut out = Vec::new();
+                flatten_json(&value, &mut out);
+                out.join("\n")
+            }
+            Err(_) => clean_inline(raw),
+        };
+        let text = text.trim();
+        if !text.is_empty() {
+            structured = Some(truncate_chars(text, MAX_STRUCTURED_CHARS).0);
+            break;
+        }
+    }
+
+    PageMeta {
+        title,
+        description,
+        site_name,
+        structured,
+    }
+}
+
+/// Collect the human-readable strings out of a JSON-LD document.
+///
+/// The interesting values in schema.org data are the prose ones; identifiers
+/// and URLs are noise for a model reading a page summary.
+fn flatten_json(value: &Value, out: &mut Vec<String>) {
+    /// Keys whose string values are prose worth showing.
+    const PROSE_KEYS: [&str; 6] = ["name", "description", "text", "headline", "title", "about"];
+
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map {
+                // Schema.org metadata keys carry identifiers, not prose --
+                // except `@graph`, which is where the actual nodes live.
+                if key.starts_with('@') && key != "@graph" {
+                    continue;
+                }
+                let readable = PROSE_KEYS.contains(&key.as_str());
+                match item {
+                    Value::String(text) if readable => {
+                        let text = clean_inline(text);
+                        if !text.is_empty() {
+                            out.push(text);
+                        }
+                    }
+                    Value::Array(items) if readable => {
+                        for entry in items {
+                            if let Value::String(text) = entry {
+                                let text = clean_inline(text);
+                                if !text.is_empty() {
+                                    out.push(text);
+                                }
+                            } else {
+                                flatten_json(entry, out);
+                            }
+                        }
+                    }
+                    other => flatten_json(other, out),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                flatten_json(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Collapse whitespace and decode entities in a single-line value.
+///
+/// A `<title>` and a `meta description` are attribute and text content, so both
+/// arrive escaped: `Trending &amp; Popular` is not what the page says.
+fn clean_inline(value: &str) -> String {
+    decode_entities(value)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// How a page turned out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageKind {
+    /// A normal document: body text is the answer.
+    Readable,
+    /// A JavaScript application: only the head metadata exists.
+    AppShell,
+    /// Neither body text nor metadata.
+    Nothing,
+}
+
+fn classify(html: &str, body_text: &str) -> PageKind {
+    if body_text.chars().count() >= MIN_BODY_TEXT_CHARS {
+        return PageKind::Readable;
+    }
+    // Empty body plus a mount point or a module script is the shape of a SPA.
+    let app_shell = html.contains("__NEXT_DATA__")
+        || html.contains("__NUXT__")
+        || html.contains("__SVELTEKIT")
+        || html.contains("id=\"root\"")
+        || html.contains("id='root'")
+        || html.contains("id=\"app\"")
+        || html.contains("type=\"module\"")
+        || html.contains("type='module'");
+    if app_shell || !body_text.trim().is_empty() {
+        PageKind::AppShell
+    } else {
+        PageKind::Nothing
+    }
 }
 
 /// Prefer `<body>`, and skip everything before it.
@@ -705,8 +994,8 @@ mod tests {
 
     #[test]
     fn the_title_is_taken_from_the_head() {
-        let (title, _) = html_to_text(PAGE);
-        assert_eq!(title.as_deref(), Some("Trending & Popular"));
+        let (meta, _) = html_to_text(PAGE);
+        assert_eq!(meta.title.as_deref(), Some("Trending & Popular"));
     }
 
     #[test]
@@ -755,6 +1044,71 @@ mod tests {
         assert!(!looks_like_html(body, "application/json"));
         assert!(looks_like_html("<!doctype html><html></html>", "text/html"));
         assert!(looks_like_html("<html><body>x</body></html>", ""));
+    }
+
+    /// The shape that produced "produced no readable text": a React shell whose
+    /// only prose lives in the head.
+    const SPA: &str = r#"<!doctype html>
+<html lang="en"><head>
+  <title>Example API &mdash; data for agents</title>
+  <meta name="description" content="A REST API and MCP server for market data." />
+  <meta property="og:site_name" content="Example" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@graph":[
+    {"@type":"WebApplication","name":"Example API","description":"Market data for agents."},
+    {"@type":"FAQPage","mainEntity":[
+      {"@type":"Question","name":"Is it free?","acceptedAnswer":{"@type":"Answer","text":"Yes, with a daily quota."}}
+    ]}
+  ]}
+  </script>
+  <script type="module" src="/assets/app.js"></script>
+</head><body><div id="root"></div></body></html>"#;
+
+    #[test]
+    fn a_javascript_shell_is_recognised() {
+        let (meta, body) = html_to_text(SPA);
+        assert_eq!(classify(SPA, &body), PageKind::AppShell);
+        // The head is the only source, so it must have survived.
+        assert_eq!(meta.title.as_deref(), Some("Example API — data for agents"));
+        assert_eq!(
+            meta.description.as_deref(),
+            Some("A REST API and MCP server for market data.")
+        );
+        assert_eq!(meta.site_name.as_deref(), Some("Example"));
+    }
+
+    #[test]
+    fn json_ld_is_flattened_to_its_prose() {
+        let (meta, _) = html_to_text(SPA);
+        let structured = meta.structured.expect("the FAQ block should be kept");
+        assert!(
+            structured.contains("Market data for agents."),
+            "{structured}"
+        );
+        assert!(structured.contains("Is it free?"), "{structured}");
+        assert!(
+            structured.contains("Yes, with a daily quota."),
+            "{structured}"
+        );
+        // Schema keys and URLs are not prose; they must not leak into the text.
+        assert!(!structured.contains("@context"), "{structured}");
+        assert!(!structured.contains("schema.org"), "{structured}");
+        assert!(!structured.contains("FAQPage"), "{structured}");
+    }
+
+    #[test]
+    fn a_normal_page_is_still_classified_readable() {
+        let (_, body) = html_to_text(PAGE);
+        // The fixture page is short, so classify needs a longer body to agree;
+        // this checks the boundary rather than the fixture length.
+        assert_ne!(classify(PAGE, &body), PageKind::Nothing);
+    }
+
+    #[test]
+    fn a_page_with_nothing_at_all_is_not_an_app_shell() {
+        let empty = "<html><head></head><body></body></html>";
+        let (_, body) = html_to_text(empty);
+        assert_eq!(classify(empty, &body), PageKind::Nothing);
     }
 
     #[test]

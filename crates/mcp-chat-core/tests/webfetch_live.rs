@@ -51,3 +51,42 @@ async fn github_trending_becomes_readable_repositories() {
         "the result must stay within the documented limit"
     );
 }
+
+/// A React shell: the body is empty until a browser renders it, so the head
+/// metadata is the only honest answer. This is the page that produced
+/// "produced no readable text" before.
+#[tokio::test]
+async fn a_javascript_application_returns_its_metadata_instead_of_nothing() {
+    let result = match fetch_public("https://arjum.com/", None, 0).await {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("skipped: fetch failed ({error})");
+            return;
+        }
+    };
+
+    println!("--- result ---\n{result}\n--- end ---");
+
+    // The page must not be reported as an empty document any more.
+    assert!(
+        !result.contains("no readable text and no metadata"),
+        "the metadata should have been found: {result}"
+    );
+    // It must explain that JavaScript is why there is no body.
+    assert!(
+        result.contains("JavaScript application"),
+        "the result should say the page needs a browser: {result}"
+    );
+    // And it must point at a way forward rather than leaving the model stuck.
+    assert!(
+        result.to_lowercase().contains("tavily")
+            || result.to_lowercase().contains("renders javascript"),
+        "the result should suggest an alternative: {result}"
+    );
+    // The head content itself: a title and something substantive.
+    assert!(result.contains("[title]"), "no title: {result}");
+    assert!(
+        result.contains("[structured data]") || result.contains("[description]"),
+        "no description or structured data: {result}"
+    );
+}
