@@ -2,7 +2,10 @@
 //! Tool families live in the sibling modules.
 
 mod defs;
+mod fetch;
 mod files;
+
+pub use fetch::fetch_public;
 mod guards;
 mod mcp;
 mod output;
@@ -734,6 +737,7 @@ impl ToolExecutor {
             "apply_patch" => self.run_apply_patch(req).await,
             "grep" => self.run_grep(req).await,
             "glob" => self.run_glob(req).await,
+            "webfetch" => fetch::run_fetch(req).await,
             "skill" => self.run_skill(req).await,
             "subagent" => self.run_subagent(req).await,
             "question" => self.run_question(req).await,

@@ -440,6 +440,7 @@ mod tests {
   - Proses/port/disk/env -> `bash`
   - Workstream besar di background -> `subagent`
   - Klarifikasi blocking -> `question`
+  - Baca isi halaman web -> `webfetch`
 - Sebelum bash: apakah command ini mengubah isi file? Kalau ya, tool-nya salah.
 - Read a file before editing it. Keep patches small, include unique context, and preserve unrelated user changes.
 - Use `skill` to load SKILL.md or reference files inside a skill; do not browse skill folders with bash.
@@ -477,6 +478,7 @@ mod tests {
             "Proses/port/disk/env -> `bash`",
             "Workstream besar di background -> `subagent`",
             "Klarifikasi blocking -> `question`",
+            "Baca isi halaman web -> `webfetch`",
         ] {
             assert!(rules.contains(route), "missing route: {route}");
         }

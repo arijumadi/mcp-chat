@@ -73,8 +73,12 @@ fn builtin_tool_schema_stays_compact() {
         })
         .sum();
     println!("builtin tool schema chars: {chars}");
+    // A budget, not a target: every tool's schema is paid for on every request.
+    // Raised from 8_600 when `webfetch` landed (its three short parameters cost
+    // about 600 characters), so this stays a guard against accidental growth
+    // rather than a number to fit.
     assert!(
-        chars < 8_600,
+        chars < 9_400,
         "builtin tool schema grew unexpectedly: {chars} characters"
     );
 }

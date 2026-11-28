@@ -9,7 +9,8 @@
     "replace_once": "edit",
     "shell": "bash",
     "delegate_work": "subagent",
-    "ask_user": "question"
+    "ask_user": "question",
+    "fetch_page": "webfetch"
   },
   "risks": {
     "read_only": "allow",
@@ -78,6 +79,12 @@
       "task": "Klarifikasi blocking",
       "use": [
         "ask_user"
+      ]
+    },
+    {
+      "task": "Baca isi halaman web",
+      "use": [
+        "fetch_page"
       ]
     }
   ],
@@ -223,6 +230,17 @@
         "arg": "path",
         "format": "path"
       }
+    },
+    {
+      "name": "webfetch",
+      "label": "Web fetch",
+      "risk": "read_only",
+      "output": "read",
+      "description": [
+        "Fetch one URL and return it as Markdown text, with navigation, scripts and styling removed.",
+        "Use this instead of curl plus regex when you need the contents of a page.",
+        "Long pages are paged: pass the reported nextOffset to read the rest."
+      ]
     },
     {
       "name": "skill",

@@ -394,8 +394,8 @@ mod tests {
     #[test]
     fn table_is_valid() {
         let table = load(SOURCE).expect("capabilities.json must load");
-        assert_eq!(table.tools.len(), 12);
-        assert_eq!(table.routes.len(), 10);
+        assert_eq!(table.tools.len(), 13);
+        assert_eq!(table.routes.len(), 11);
     }
 
     #[test]
@@ -461,6 +461,7 @@ mod tests {
                 "Proses/port/disk/env -> `bash`",
                 "Workstream besar di background -> `subagent`",
                 "Klarifikasi blocking -> `question`",
+                "Baca isi halaman web -> `webfetch`",
             ]
         );
         assert_eq!(

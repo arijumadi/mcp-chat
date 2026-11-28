@@ -130,6 +130,24 @@ fn base_schema(name: &str) -> Value {
             "required": ["pattern"],
             "additionalProperties": false
         }),
+        "webfetch" => json!({
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "The page to read. A bare host gets https:// added."},
+                "format": {
+                    "type": "string",
+                    "enum": ["markdown", "text"],
+                    "description": "Default markdown, which keeps headings, links and lists."
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Character offset for a long page. Use the nextOffset the result reports."
+                }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+        }),
         "skill" => json!({
             "type": "object",
             "properties": {
