@@ -739,6 +739,11 @@ impl ChatEngine {
             .ok()?;
         let (provider, model, api_key, _context_window, max_tokens) =
             self.resolve(&conversation).await.ok()?;
+        // The whole provider budget, not a slice of it. A reasoning model spends
+        // part of this on its own thinking before writing a character, so a cap
+        // intended for the summary alone truncates the summary itself: one
+        // handoff arrived as 96 characters ending mid-identifier. The compaction
+        // instruction already fixes the shape, so there is nothing to bound.
         let kind = crate::models::ProviderKind::parse(&provider.kind)?;
         let (mut messages, _) = crate::agent::context::build_messages(older).await;
         if messages.is_empty() {
@@ -757,7 +762,7 @@ impl ChatEngine {
             messages,
             tools: Vec::new(),
             tool_choice: crate::llm::ToolChoice::None,
-            max_tokens: max_tokens.min(4096),
+            max_tokens,
             temperature: None,
             reasoning_effort: None,
         };

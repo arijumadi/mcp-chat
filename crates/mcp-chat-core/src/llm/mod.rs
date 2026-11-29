@@ -8,8 +8,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::Result;
 use crate::models::ProviderKind;
+use crate::{CoreError, Result};
 
 pub use provider::{
     ChatMessage, ChatRequest, ChatRole, ContentBlock, Delta, DeltaStream, FinishReason, Provider,
@@ -83,12 +83,27 @@ pub async fn complete(
     let mut stream = provider.stream(req, cancel).await?;
     use futures::StreamExt;
     let mut out = String::new();
+    let mut finish = None;
     while let Some(item) = stream.next().await {
         match item? {
             Delta::Text(text) => out.push_str(&text),
-            Delta::Done(_) => break,
+            Delta::Done(reason) => {
+                finish = Some(reason);
+                break;
+            }
             _ => {}
         }
+    }
+
+    // A truncated answer is not an answer. The compactor and the handoff
+    // summariser both consume this, and a summary cut mid-identifier used to be
+    // returned as a success -- the caller had no way to tell.
+    if matches!(finish, Some(FinishReason::Length)) {
+        return Err(CoreError::Message(
+            "The model ran out of output tokens before finishing. Raise its output limit, \
+             or lower the amount of context in one request."
+                .into(),
+        ));
     }
     Ok(out)
 }
