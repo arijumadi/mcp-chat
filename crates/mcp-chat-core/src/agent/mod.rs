@@ -74,13 +74,20 @@ impl Drop for TurnSlot {
 /// A share of the window therefore cannot be computed, so the budget is a fixed
 /// number rather than a percentage.
 ///
-/// 60k tokens is deliberately conservative. The previous 200k was a budget no
-/// agent here could honour: a 523-message conversation produced a 799k-character
-/// prompt, and Antigravity truncated it at 614,783 bytes -- from the end, which
-/// is where the newest message sits. A summary is a few thousand tokens whatever
-/// the history length, so the honest default is small and the tail carries the
-/// recent work.
-const HANDOFF_DEFAULT_TOKENS: i64 = 60_000;
+/// The default is chosen from measurement, not from a model's advertised window.
+///
+/// Two failures set it. At 200k tokens, a 523-message conversation produced a
+/// 799k-character prompt and the agent truncated it from the end -- throwing away
+/// the newest message. At 60k tokens (240k characters) the same thing happened
+/// again on a smaller conversation: 240,036 characters sent, 51,064 of them
+/// dropped by Antigravity, so it accepted about 189k bytes (~47k tokens).
+///
+/// 45k tokens (180k characters) sits under that with a margin. It is still a
+/// guess: an ACP agent does not publish its context window, so this is the
+/// largest value that has been observed to survive intact. Raise it per agent if
+/// yours is known to take more -- the failure mode of guessing too high is
+/// silent loss of the most recent message.
+const HANDOFF_DEFAULT_TOKENS: i64 = 45_000;
 
 /// Rough characters per token, matching `util::estimate_tokens`.
 pub(crate) const CHARS_PER_TOKEN: usize = 4;
@@ -676,6 +683,7 @@ impl ChatEngine {
             }
         };
 
+        let oversized = body.chars().count() > budget;
         let body = crate::agent::context::cap_handoff(&body, budget);
 
         tracing::info!(
@@ -685,6 +693,18 @@ impl ChatEngine {
             compacted = plan.summary.is_some(),
             "ACP handoff built"
         );
+        if oversized {
+            // The conversation was longer than the budget even after
+            // summarising. Expected for a long chat, but it is also the only
+            // hint that an agent truncated further than this -- check the next
+            // message it receives for a "truncated" notice.
+            tracing::warn!(
+                conversation = %conversation_id,
+                budget,
+                "handoff exceeded its budget and was trimmed; if the agent reports \
+                 truncated context, lower acp.handoff_tokens"
+            );
+        }
         body
     }
 

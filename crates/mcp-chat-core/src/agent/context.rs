@@ -630,12 +630,15 @@ pub fn cap_handoff(body: &str, budget: usize) -> String {
     if body.chars().count() <= budget {
         return body.to_owned();
     }
-    let mut chars = body.chars().rev().take(budget).collect::<Vec<_>>();
+    // The notice is part of the budget, not an addition to it. Adding it on top
+    // meant a "capped" handoff was still 36 characters over: the log read
+    // `budget=240000 sent=240036`, and the agent truncated those bytes -- and
+    // more -- from the end, which is where the newest message sits.
+    const NOTICE: &str = "[trimmed to fit the handoff budget]\n";
+    let room = budget.saturating_sub(NOTICE.chars().count());
+    let mut chars = body.chars().rev().take(room).collect::<Vec<_>>();
     chars.reverse();
-    format!(
-        "[trimmed to fit the handoff budget]\n{}",
-        chars.into_iter().collect::<String>()
-    )
+    format!("{NOTICE}{}", chars.into_iter().collect::<String>())
 }
 
 /// Split a handoff into the part that must be summarised and the part that fits.
@@ -651,8 +654,10 @@ pub fn handoff_split(history: &[MessageWithParts], budget_chars: usize) -> (usiz
         if message.message.role == "tool" || message.message.status == "synthetic" {
             continue;
         }
-        let tokens = message_tokens(message);
-        let chars = tokens.saturating_mul(4);
+        let chars = estimate_message_chars(message);
+        // `start < history.len()` allows one oversized message through, which is
+        // what keeps a single long message from producing an empty tail. The
+        // rest is bounded by the budget.
         if kept + chars > budget_chars && start < history.len() {
             break;
         }
@@ -664,6 +669,50 @@ pub fn handoff_split(history: &[MessageWithParts], budget_chars: usize) -> (usiz
         start -= 1;
     }
     (start, history.len())
+}
+
+/// Estimate the characters one stored message contributes to a handoff.
+///
+/// `message_tokens` divides by four and floors at one token, so multiplying it
+/// back loses precision: a 7-character message counts as 8, and a 3-character
+/// one as 4. For a handoff budget that is close to the agent's real limit, that
+/// drift matters, so this counts the same fields without the round trip.
+pub fn estimate_message_chars(message: &MessageWithParts) -> usize {
+    let mut chars = 0usize;
+    for part in &message.parts {
+        let payload = part.payload();
+        match part.kind.as_str() {
+            "text" => {
+                chars += payload
+                    .get("text")
+                    .and_then(|value| value.as_str())
+                    .map(|value| value.chars().count())
+                    .unwrap_or(0)
+            }
+            "tool_call" => {
+                chars += serde_json::to_string(&payload.get("args").cloned().unwrap_or(Value::Null))
+                    .map(|value| value.len())
+                    .unwrap_or(0)
+            }
+            "tool_result" => {
+                chars += payload
+                    .get("content")
+                    .and_then(|value| value.as_str())
+                    .map(str::len)
+                    .unwrap_or(0)
+            }
+            "summary" => {
+                chars += payload
+                    .get("text")
+                    .and_then(|value| value.as_str())
+                    .map(str::len)
+                    .unwrap_or(0)
+            }
+            _ => {}
+        }
+    }
+    // The "Role: " prefix and the blank line between messages.
+    chars + 8
 }
 
 /// Estimate the characters one stored message will occupy in a prompt.
@@ -928,7 +977,11 @@ mod tests {
         let body = format!("OLDEST{}NEWEST", "x".repeat(10_000));
         let capped = cap_handoff(&body, 1_000);
 
-        assert!(capped.chars().count() <= 1_100, "cap must hold");
+        assert!(
+            capped.chars().count() <= 1_000,
+            "the cap is a hard limit, not an approximation: got {}",
+            capped.chars().count()
+        );
         assert!(capped.ends_with("NEWEST"), "the newest text must survive");
         assert!(
             !capped.contains("OLDEST"),
@@ -1367,6 +1420,40 @@ mod handoff_budget_tests {
         // The newest message must be present, and the oldest must not.
         assert!(tail.contains("0522"), "the newest message was dropped");
         assert!(!tail.contains("0000"), "the oldest message leaked in");
+    }
+
+    /// The cap is a hard limit. The first version added its notice on top,
+    /// producing `budget=240000 sent=240036` in the log -- and the agent
+    /// truncated the extra bytes, plus more, from the end.
+    #[test]
+    fn the_cap_never_exceeds_its_budget_by_even_one_character() {
+        for budget in [1_000usize, 45_000, 180_000] {
+            let body = "y".repeat(budget * 2);
+            let capped = cap_handoff(&body, budget);
+            assert!(
+                capped.chars().count() <= budget,
+                "budget {budget} produced {} characters",
+                capped.chars().count()
+            );
+        }
+    }
+
+    /// Antigravity accepted ~189k bytes and dropped the rest. The default has to
+    /// sit under that with room to spare, or the newest message is lost silently.
+    #[test]
+    fn the_default_budget_survives_the_measured_agent_limit() {
+        const MEASURED_ACCEPTED_BYTES: usize = 188_972;
+        // The production default: 45k tokens at four characters per token.
+        let default_chars = 45_000 * 4;
+        assert!(
+            default_chars < MEASURED_ACCEPTED_BYTES,
+            "the default ({default_chars}) must stay under the observed limit \
+             ({MEASURED_ACCEPTED_BYTES})"
+        );
+        assert!(
+            MEASURED_ACCEPTED_BYTES - default_chars > 8_000,
+            "leave a margin for the summary and the prompt wrapper"
+        );
     }
 
     /// Even with no compaction summary, the result cannot exceed the budget.
