@@ -641,11 +641,24 @@ impl ChatEngine {
             .map(|text| format!("[summary of the compacted conversation]\n{text}\n\n"))
             .unwrap_or_default();
 
-        // The tail is sized *after* the prefix is known. Getting this wrong is
-        // how a summary ends up invisible: the first version built the tail to
-        // fill the whole budget, then prepended the summary, then capped from
-        // the front -- which deleted the summary and left only raw history.
-        let prefix = if plan.needs_summary {
+        // Two shapes, and only two.
+        //
+        // When the conversation fits the budget it is sent verbatim: nothing is
+        // lost, and the new agent sees the real exchange.
+        //
+        // When it does not fit, the handoff is **the summary alone**. Not the
+        // summary plus as much raw history as still fits: that is what made the
+        // prompt enormous, pushed it past what the agent accepts, and buried the
+        // summary under a wall of transcript. The newest message is carried by
+        // the prompt itself, which `run_turn` appends after this block.
+        let verbatim = !plan.needs_summary;
+        let body = if verbatim {
+            let tail = crate::agent::context::transcript_for_handoff(
+                &earlier[plan.tail_start.min(earlier.len())..],
+                plan.tail_budget,
+            );
+            format!("{compaction}{tail}")
+        } else {
             let _ = self.events.send(CoreEvent::Status {
                 conversation_id: conversation_id.to_owned(),
                 status: crate::events::TurnStatus::Compacting,
@@ -661,29 +674,23 @@ impl ChatEngine {
                 message: None,
             });
             match summary {
-                Some(summary) => format!("{compaction}[summary of older messages]\n{summary}\n\n"),
-                // No provider, no key, a network error. The tail still helps,
-                // but it must say it is only part of the story.
-                None => format!(
-                    "{compaction}[The earlier part of this conversation could not be \
-                     summarised, so only the most recent messages follow.]\n\n"
-                ),
+                // The summary already covers the stored compaction, because it
+                // was built from a slice that included it.
+                Some(summary) => format!("[summary of the conversation so far]\n{summary}\n"),
+                // Summarising needs a provider. Without one, fall back to the
+                // recent tail and say plainly that the older part is missing.
+                None => {
+                    let tail = crate::agent::context::transcript_for_handoff(
+                        &earlier[plan.tail_start.min(earlier.len())..],
+                        budget.saturating_sub(compaction.chars().count()),
+                    );
+                    format!(
+                        "{compaction}[The earlier part of this conversation could not be \
+                         summarised, so only the most recent messages follow.]\n\n{tail}"
+                    )
+                }
             }
-        } else {
-            compaction
         };
-
-        // The separator between the prefix and the tail is part of the body, so
-        // it has to come out of the budget too. Leaving it out made a 180,000
-        // budget produce a 180,002-character body, and the cap then shaved the
-        // summary's last characters -- which is how the summary went missing.
-        const SEPARATOR: &str = "\n\n";
-        let recent = &earlier[plan.tail_start.min(earlier.len())..];
-        let tail_budget = budget
-            .saturating_sub(prefix.chars().count())
-            .saturating_sub(SEPARATOR.len());
-        let tail = crate::agent::context::transcript_for_handoff(recent, tail_budget);
-        let body = format!("{prefix}{SEPARATOR}{tail}");
 
         let oversized = body.chars().count() > budget;
         let body = crate::agent::context::cap_handoff(&body, budget);
@@ -692,14 +699,14 @@ impl ChatEngine {
             conversation = %conversation_id,
             budget,
             sent = body.chars().count(),
-            compacted = plan.summary.is_some(),
+            // Whether a summary actually travelled, not merely whether one was
+            // stored. The old field reported only the stored kind, so a
+            // generated summary looked like no summary at all.
+            summarised = !verbatim,
+            stored_compaction = plan.summary.is_some(),
             "ACP handoff built"
         );
         if oversized {
-            // The conversation was longer than the budget even after
-            // summarising. Expected for a long chat, but it is also the only
-            // hint that an agent truncated further than this -- check the next
-            // message it receives for a "truncated" notice.
             tracing::warn!(
                 conversation = %conversation_id,
                 budget,

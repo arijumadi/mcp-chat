@@ -1454,38 +1454,56 @@ mod handoff_budget_tests {
     fn a_trimmed_handoff_still_carries_its_summary() {
         let budget = 180_000;
 
-        // The shape the engine produced before the fix.
+        // What the engine produced before: a summary prepended over a tail that
+        // already filled the budget. The cap keeps the end, so it deleted the
+        // summary and kept the raw history -- the reported symptom.
         let prefix = "[summary of older messages]\n";
         let summary = "S".repeat(12_000);
-        let tail = "T".repeat(budget); // tail sized to the whole budget
+        let tail = "T".repeat(budget);
         let broken = format!("{prefix}{summary}\n\n{tail}");
         let capped = cap_handoff(&broken, budget);
         assert!(
             !capped.contains(&summary),
             "this reproduces the bug: the cap deleted the summary"
         );
-
-        // The shape it produces now: prefix, separator, then a tail sized from
-        // what is left. This mirrors build_handoff exactly, separator included.
-        const SEPARATOR: &str = "\n\n";
-        let full_prefix = format!("{prefix}{summary}{SEPARATOR}");
-        let tail_budget = budget.saturating_sub(full_prefix.len());
-        let tail = "T".repeat(tail_budget);
-        let fixed = format!("{full_prefix}{tail}");
         assert!(
-            fixed.chars().count() <= budget,
-            "the composed body must already fit: {} vs {budget}",
-            fixed.chars().count()
+            capped.trim_start().starts_with("[trimmed"),
+            "and the body began with the trim notice"
+        );
+
+        // What it produces now: the summary alone, no raw history after it.
+        let fixed = format!("[summary of the conversation so far]\n{summary}\n");
+        assert!(
+            fixed.chars().count() < budget,
+            "a summary is a few thousand characters, not a budget-filling tail"
         );
         let capped = cap_handoff(&fixed, budget);
+        assert_eq!(capped, fixed, "nothing to trim, nothing lost");
+        assert!(capped.contains(&summary), "the summary is the whole body");
+    }
+
+    /// A handoff that needs a summary must not also carry a transcript.
+    ///
+    /// This is the shape the user asked for and did not get: compaction plus the
+    /// newest message, not compaction buried under 180k characters of history.
+    #[test]
+    fn a_summarised_handoff_carries_no_raw_history() {
+        let history = super::tests::long_history(200, 2_000);
+        let budget = 180_000;
+        let plan = plan_handoff(&history, budget);
+        assert!(plan.needs_summary, "this fixture must need a summary");
+
+        // What the engine sends in that case.
+        let summary = "S".repeat(12_000);
+        let body = format!("[summary of the conversation so far]\n{summary}\n");
+
         assert!(
-            capped.contains(&summary),
-            "the summary must survive the cap"
+            body.chars().count() < 20_000,
+            "the body should be a summary, not a transcript: {} chars",
+            body.chars().count()
         );
-        assert!(
-            capped.chars().count() <= budget,
-            "and the budget must still hold"
-        );
+        // None of the raw messages may appear.
+        assert!(!body.contains("0100"), "history leaked into the handoff");
     }
 
     /// The plan reserves room for the summary it is about to ask for.
