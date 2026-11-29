@@ -343,3 +343,54 @@ pub async fn set_agent_config(
         .map_err(cmd_err)?;
     Ok(config_view(options))
 }
+
+/// Sessions an agent already has, including the ones Jarvis did not create.
+///
+/// Read-only: the agent is started, asked, and stopped. Mirrors the server
+/// command of the same name in `mcp-chat-server`; the desktop is a separate
+/// transport and registers its own handlers.
+#[tauri::command]
+pub async fn list_agent_sessions(
+    state: State<'_, AppState>,
+    agent_id: String,
+    cwd: Option<String>,
+    cursor: Option<String>,
+) -> CmdResult<serde_json::Value> {
+    let agent = acp_agents::get(&state.db.pool, &agent_id)
+        .await
+        .map_err(cmd_err)?;
+    let args = acp_agents::agent_args(&agent).map_err(cmd_err)?;
+    let env = acp_agents::agent_env(&agent).map_err(cmd_err)?;
+    let cwd = cwd.map(std::path::PathBuf::from);
+    let page = mcp_chat_core::acp::list_sessions(
+        &state.engine.acp,
+        &agent.command,
+        &args,
+        &env,
+        cwd.as_deref(),
+        cursor,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map_err(|error| error.user_message())?;
+    serde_json::to_value(page).map_err(|error| error.to_string())
+}
+
+/// Bind a chat to a session that already exists on the agent.
+#[tauri::command]
+pub async fn attach_agent_session(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    agent_id: String,
+    session_id: String,
+    cwd: String,
+) -> CmdResult<()> {
+    let agent = acp_agents::get(&state.db.pool, &agent_id)
+        .await
+        .map_err(cmd_err)?;
+    state
+        .engine
+        .attach_conversation_session(&conversation_id, &agent.slug, &session_id, &cwd)
+        .await
+        .map_err(cmd_err)
+}
