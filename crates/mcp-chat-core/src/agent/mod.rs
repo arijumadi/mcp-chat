@@ -635,32 +635,22 @@ impl ChatEngine {
         let budget = (tokens as usize).saturating_mul(CHARS_PER_TOKEN);
 
         let plan = crate::agent::context::plan_handoff(earlier, budget);
-        let summary_text = plan
+        let compaction = plan
             .summary
             .as_ref()
             .map(|text| format!("[summary of the compacted conversation]\n{text}\n\n"))
             .unwrap_or_default();
-        let recent = &earlier[plan.tail_start.min(earlier.len())..];
-        let tail = crate::agent::context::transcript_for_handoff(recent, plan.tail_budget);
 
-        let body = if !plan.needs_summary {
-            // Everything that has to travel fits. This includes the case where
-            // a compaction summary covers the rest, and the case where the
-            // summary alone filled the budget -- still better than truncating.
-            format!("{summary_text}{tail}")
-        } else {
-            // The tail was cut. Summarise the part that will not fit, so what
-            // survives is the objective and the decisions rather than a
-            // fragment of the middle.
+        // The tail is sized *after* the prefix is known. Getting this wrong is
+        // how a summary ends up invisible: the first version built the tail to
+        // fill the whole budget, then prepended the summary, then capped from
+        // the front -- which deleted the summary and left only raw history.
+        let prefix = if plan.needs_summary {
             let _ = self.events.send(CoreEvent::Status {
                 conversation_id: conversation_id.to_owned(),
                 status: crate::events::TurnStatus::Compacting,
                 message: Some("Summarising the conversation for the new agent…".into()),
             });
-            // Everything before the kept tail needs a summary. A compaction
-            // summary may already cover part of it; summarising the overlap
-            // again is cheaper than reasoning about the boundary, and it keeps
-            // `plan_handoff` free of a second special case.
             let to_summarise_end = plan.tail_start.min(earlier.len());
             let summary = self
                 .summarize_for_handoff(conversation_id, &earlier[..to_summarise_end], cancel)
@@ -671,17 +661,29 @@ impl ChatEngine {
                 message: None,
             });
             match summary {
-                Some(summary) => {
-                    format!("{summary_text}[summary of older messages]\n{summary}\n\n{tail}")
-                }
+                Some(summary) => format!("{compaction}[summary of older messages]\n{summary}\n\n"),
                 // No provider, no key, a network error. The tail still helps,
                 // but it must say it is only part of the story.
                 None => format!(
-                    "{summary_text}[The earlier part of this conversation could not be \
-                     summarised, so only the most recent messages follow.]\n\n{tail}"
+                    "{compaction}[The earlier part of this conversation could not be \
+                     summarised, so only the most recent messages follow.]\n\n"
                 ),
             }
+        } else {
+            compaction
         };
+
+        // The separator between the prefix and the tail is part of the body, so
+        // it has to come out of the budget too. Leaving it out made a 180,000
+        // budget produce a 180,002-character body, and the cap then shaved the
+        // summary's last characters -- which is how the summary went missing.
+        const SEPARATOR: &str = "\n\n";
+        let recent = &earlier[plan.tail_start.min(earlier.len())..];
+        let tail_budget = budget
+            .saturating_sub(prefix.chars().count())
+            .saturating_sub(SEPARATOR.len());
+        let tail = crate::agent::context::transcript_for_handoff(recent, tail_budget);
+        let body = format!("{prefix}{SEPARATOR}{tail}");
 
         let oversized = body.chars().count() > budget;
         let body = crate::agent::context::cap_handoff(&body, budget);

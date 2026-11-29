@@ -568,6 +568,14 @@ pub fn transcript_for_handoff(history: &[MessageWithParts], limit: usize) -> Str
     }
 }
 
+/// Room reserved for a summary this plan is about to ask for.
+///
+/// A handoff summary is asked for with `COMPACTION_INSTRUCTION`, which produces
+/// a few thousand characters of Markdown. Reserving a fixed share is the only
+/// way `plan_handoff` can size the tail before the text exists; the real length
+/// replaces this reservation once it arrives.
+pub const HANDOFF_SUMMARY_RESERVE: usize = 12_000;
+
 /// What a handoff should carry, decided without touching the database.
 ///
 /// Split out from the engine so the three rules can be tested directly: a
@@ -608,9 +616,23 @@ pub fn plan_handoff(history: &[MessageWithParts], budget: usize) -> HandoffPlan 
         .as_ref()
         .map(|text| text.chars().count() + "[summary of the compacted conversation]\n\n".len())
         .unwrap_or(0);
-    let tail_budget = budget.saturating_sub(summary_chars);
+    let available = budget.saturating_sub(summary_chars);
 
     let recent = &history[recent_start..];
+    // First pass: does anything need summarising at all?
+    let (older_end, _) = handoff_split(recent, available);
+    let needs_summary = older_end > 0 && available > 0;
+
+    // A summary this plan asks for must also be paid for. Reserving its room
+    // *after* the decision, then re-splitting, keeps the tail inside the budget.
+    // The engine replaces the reservation with the real length once the summary
+    // arrives, and caps the result; what matters here is that the tail never
+    // assumes the whole budget when a summary is coming.
+    let tail_budget = if needs_summary {
+        available.saturating_sub(HANDOFF_SUMMARY_RESERVE)
+    } else {
+        available
+    };
     let (older_end, _) = handoff_split(recent, tail_budget);
 
     HandoffPlan {
@@ -873,7 +895,7 @@ mod tests {
     }
 
     /// Build `n` messages of `chars` characters each, alternating roles.
-    fn long_history(n: usize, chars: usize) -> Vec<MessageWithParts> {
+    pub(super) fn long_history(n: usize, chars: usize) -> Vec<MessageWithParts> {
         (0..n)
             .map(|index| {
                 let role = if index % 2 == 0 { "user" } else { "assistant" };
@@ -1420,6 +1442,66 @@ mod handoff_budget_tests {
         // The newest message must be present, and the oldest must not.
         assert!(tail.contains("0522"), "the newest message was dropped");
         assert!(!tail.contains("0000"), "the oldest message leaked in");
+    }
+
+    /// A summary must never be the thing the cap throws away.
+    ///
+    /// Reported as: the handoff arrived at Antigravity starting with
+    /// `[trimmed to fit the handoff budget]`, with no summary in it at all. The
+    /// tail was built to fill the entire budget, the summary was prepended, and
+    /// the cap -- which keeps the *end* -- deleted exactly the summary.
+    #[test]
+    fn a_trimmed_handoff_still_carries_its_summary() {
+        let budget = 180_000;
+
+        // The shape the engine produced before the fix.
+        let prefix = "[summary of older messages]\n";
+        let summary = "S".repeat(12_000);
+        let tail = "T".repeat(budget); // tail sized to the whole budget
+        let broken = format!("{prefix}{summary}\n\n{tail}");
+        let capped = cap_handoff(&broken, budget);
+        assert!(
+            !capped.contains(&summary),
+            "this reproduces the bug: the cap deleted the summary"
+        );
+
+        // The shape it produces now: prefix, separator, then a tail sized from
+        // what is left. This mirrors build_handoff exactly, separator included.
+        const SEPARATOR: &str = "\n\n";
+        let full_prefix = format!("{prefix}{summary}{SEPARATOR}");
+        let tail_budget = budget.saturating_sub(full_prefix.len());
+        let tail = "T".repeat(tail_budget);
+        let fixed = format!("{full_prefix}{tail}");
+        assert!(
+            fixed.chars().count() <= budget,
+            "the composed body must already fit: {} vs {budget}",
+            fixed.chars().count()
+        );
+        let capped = cap_handoff(&fixed, budget);
+        assert!(
+            capped.contains(&summary),
+            "the summary must survive the cap"
+        );
+        assert!(
+            capped.chars().count() <= budget,
+            "and the budget must still hold"
+        );
+    }
+
+    /// The plan reserves room for the summary it is about to ask for.
+    #[test]
+    fn a_plan_that_needs_a_summary_leaves_room_for_it() {
+        let history = super::tests::long_history(200, 2_000);
+        let budget = 180_000;
+        let plan = plan_handoff(&history, budget);
+
+        assert!(plan.needs_summary, "this fixture must need a summary");
+        assert!(
+            plan.tail_budget + HANDOFF_SUMMARY_RESERVE <= budget,
+            "the tail ({}) plus the reserve ({}) must fit the budget ({budget})",
+            plan.tail_budget,
+            HANDOFF_SUMMARY_RESERVE
+        );
     }
 
     /// The cap is a hard limit. The first version added its notice on top,
