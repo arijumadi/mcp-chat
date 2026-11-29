@@ -1,3 +1,4 @@
+use base64::Engine;
 use tauri::State;
 
 use mcp_chat_core::attachments::{self as attachment_files, Attachment};
