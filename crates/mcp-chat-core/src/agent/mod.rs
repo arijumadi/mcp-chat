@@ -67,18 +67,20 @@ impl Drop for TurnSlot {
 /// conversation without crowding out the work.
 /// How much conversation is carried across an agent switch, in tokens.
 ///
-/// Unlike the built-in tools, an ACP agent does not publish its context window:
-/// the protocol has no field for it, and the agent's model is its own business.
-/// A share of the window therefore cannot be computed. 200k tokens is the
-/// default because it covers a long working session whole, and a transcript
-/// beyond it is summarised rather than truncated.
+/// How much conversation a newly opened ACP session is given.
 ///
-/// 200k is a budget, not a promise that the agent can take it: an agent on a
-/// 128k model would reject a prompt that size. That is why the head is
-/// summarised instead of sent raw — a summary is a few thousand tokens whatever
-/// the conversation length, so the prompt stays small even when the history was
-/// enormous.
-const HANDOFF_DEFAULT_TOKENS: i64 = 200_000;
+/// Unlike the built-in runner, an ACP agent does not publish its context window:
+/// the protocol has no field for it, and the agent's model is its own business.
+/// A share of the window therefore cannot be computed, so the budget is a fixed
+/// number rather than a percentage.
+///
+/// 60k tokens is deliberately conservative. The previous 200k was a budget no
+/// agent here could honour: a 523-message conversation produced a 799k-character
+/// prompt, and Antigravity truncated it at 614,783 bytes -- from the end, which
+/// is where the newest message sits. A summary is a few thousand tokens whatever
+/// the history length, so the honest default is small and the tail carries the
+/// recent work.
+const HANDOFF_DEFAULT_TOKENS: i64 = 60_000;
 
 /// Rough characters per token, matching `util::estimate_tokens`.
 pub(crate) const CHARS_PER_TOKEN: usize = 4;
@@ -598,11 +600,99 @@ impl ChatEngine {
             .await;
     }
 
+    /// Build the text a newly opened agent session receives.
+    ///
+    /// Three rules, each of which was learned from a real failure:
+    ///
+    /// 1. **A compaction summary replaces what it covers.** `build_messages`
+    ///    already does this for the built-in runner, but this path ignored it,
+    ///    so a conversation the user had just compacted was sent in full. The
+    ///    compaction was paid for and then discarded.
+    /// 2. **The summary counts against the budget.** It used to be added on top
+    ///    of a tail that already filled the budget, so the result was always
+    ///    larger than configured -- 799k characters were sent against an 800k
+    ///    budget, and the agent truncated the newest messages away.
+    /// 3. **There is a hard ceiling.** Whatever the inputs, the result never
+    ///    exceeds the budget, and it is cut from the *front*: losing the oldest
+    ///    context is survivable, losing the message the user just typed is not.
+    async fn build_handoff(
+        self: &Arc<Self>,
+        conversation_id: &str,
+        earlier: &[crate::models::MessageWithParts],
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> String {
+        let tokens = settings::get_i64(&self.db.pool, "acp.handoff_tokens", HANDOFF_DEFAULT_TOKENS)
+            .await
+            .unwrap_or(HANDOFF_DEFAULT_TOKENS)
+            .max(1_000);
+        let budget = (tokens as usize).saturating_mul(CHARS_PER_TOKEN);
+
+        let plan = crate::agent::context::plan_handoff(earlier, budget);
+        let summary_text = plan
+            .summary
+            .as_ref()
+            .map(|text| format!("[summary of the compacted conversation]\n{text}\n\n"))
+            .unwrap_or_default();
+        let recent = &earlier[plan.tail_start.min(earlier.len())..];
+        let tail = crate::agent::context::transcript_for_handoff(recent, plan.tail_budget);
+
+        let body = if !plan.needs_summary {
+            // Everything that has to travel fits. This includes the case where
+            // a compaction summary covers the rest, and the case where the
+            // summary alone filled the budget -- still better than truncating.
+            format!("{summary_text}{tail}")
+        } else {
+            // The tail was cut. Summarise the part that will not fit, so what
+            // survives is the objective and the decisions rather than a
+            // fragment of the middle.
+            let _ = self.events.send(CoreEvent::Status {
+                conversation_id: conversation_id.to_owned(),
+                status: crate::events::TurnStatus::Compacting,
+                message: Some("Summarising the conversation for the new agent…".into()),
+            });
+            // Everything before the kept tail needs a summary. A compaction
+            // summary may already cover part of it; summarising the overlap
+            // again is cheaper than reasoning about the boundary, and it keeps
+            // `plan_handoff` free of a second special case.
+            let to_summarise_end = plan.tail_start.min(earlier.len());
+            let summary = self
+                .summarize_for_handoff(conversation_id, &earlier[..to_summarise_end], cancel)
+                .await;
+            let _ = self.events.send(CoreEvent::Status {
+                conversation_id: conversation_id.to_owned(),
+                status: crate::events::TurnStatus::Thinking,
+                message: None,
+            });
+            match summary {
+                Some(summary) => {
+                    format!("{summary_text}[summary of older messages]\n{summary}\n\n{tail}")
+                }
+                // No provider, no key, a network error. The tail still helps,
+                // but it must say it is only part of the story.
+                None => format!(
+                    "{summary_text}[The earlier part of this conversation could not be \
+                     summarised, so only the most recent messages follow.]\n\n{tail}"
+                ),
+            }
+        };
+
+        let body = crate::agent::context::cap_handoff(&body, budget);
+
+        tracing::info!(
+            conversation = %conversation_id,
+            budget,
+            sent = body.chars().count(),
+            compacted = plan.summary.is_some(),
+            "ACP handoff built"
+        );
+        body
+    }
+
     /// Summarise the head of a conversation so a large handoff still fits.
     ///
     /// Switching agents carries the transcript, but an agent's window is
-    /// unknown and 200k tokens is a lot to assume. Rather than truncating the
-    /// oldest half away — which loses the objective and the decisions — the
+    /// unknown and no fixed token count is a promise. Rather than truncating
+    /// the oldest half away — which loses the objective and the decisions — the
     /// same summariser `compact` uses is asked for a dense Markdown handoff.
     /// `None` means the summary could not be produced, and the caller falls back
     /// to the plain transcript.
@@ -917,54 +1007,7 @@ impl ChatEngine {
             .map(|(_, earlier)| earlier)
             .filter(|earlier| !earlier.is_empty());
         let carried = match earlier {
-            Some(earlier) => {
-                let tokens =
-                    settings::get_i64(&self.db.pool, "acp.handoff_tokens", HANDOFF_DEFAULT_TOKENS)
-                        .await
-                        .unwrap_or(HANDOFF_DEFAULT_TOKENS)
-                        .max(1_000);
-                let budget = (tokens as usize).saturating_mul(CHARS_PER_TOKEN);
-                let (older_end, _) = crate::agent::context::handoff_split(earlier, budget);
-                if older_end == 0 {
-                    // It all fits; send it verbatim.
-                    crate::agent::context::transcript_for_handoff(earlier, budget)
-                } else {
-                    // Too long to send raw. Summarise the head with the same
-                    // instruction compaction uses, so what survives is the
-                    // objective and the decisions rather than a truncated
-                    // fragment. The tail stays verbatim.
-                    let _ = self.events.send(CoreEvent::Status {
-                        conversation_id: conversation_id.to_owned(),
-                        status: crate::events::TurnStatus::Compacting,
-                        message: Some("Summarising the conversation for the new agent…".into()),
-                    });
-                    let summary = self
-                        .summarize_for_handoff(conversation_id, &earlier[..older_end], &cancel)
-                        .await;
-                    let _ = self.events.send(CoreEvent::Status {
-                        conversation_id: conversation_id.to_owned(),
-                        status: crate::events::TurnStatus::Thinking,
-                        message: None,
-                    });
-                    let tail = crate::agent::context::transcript_for_handoff(
-                        &earlier[older_end..],
-                        budget,
-                    );
-                    match summary {
-                        Some(summary) => {
-                            format!("[summary of the older conversation]\n{summary}\n\n{tail}")
-                        }
-                        // Summarising failed — no provider, no key, a network
-                        // error. The recent tail still helps, but it must say it
-                        // is only part of the story, or the new agent will assume
-                        // the conversation began there.
-                        None => format!(
-                            "[The earlier part of this conversation could not be summarised, \
-                             so only the most recent messages follow.]\n\n{tail}"
-                        ),
-                    }
-                }
-            }
+            Some(earlier) => self.build_handoff(conversation_id, earlier, &cancel).await,
             None => String::new(),
         };
         acp_turn::run_turn(

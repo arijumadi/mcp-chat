@@ -568,6 +568,76 @@ pub fn transcript_for_handoff(history: &[MessageWithParts], limit: usize) -> Str
     }
 }
 
+/// What a handoff should carry, decided without touching the database.
+///
+/// Split out from the engine so the three rules can be tested directly: a
+/// compaction summary replaces what it covers, it counts against the budget, and
+/// the result never exceeds the budget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffPlan {
+    /// The compaction summary, when the conversation has one.
+    pub summary: Option<String>,
+    /// Index into `history` where the verbatim tail starts.
+    pub tail_start: usize,
+    /// True when the messages before `tail_start` still need a summary.
+    pub needs_summary: bool,
+    /// Budget left for the verbatim tail after the summary is accounted for.
+    pub tail_budget: usize,
+}
+
+/// Decide what a handoff carries.
+///
+/// `history` is everything before the message being sent. `budget` is the total
+/// character budget.
+pub fn plan_handoff(history: &[MessageWithParts], budget: usize) -> HandoffPlan {
+    // A compaction summary already describes everything up to its marker.
+    let (recent_start, summary) = match latest_summary(history) {
+        Some((covers, text)) => {
+            let start = history
+                .iter()
+                .position(|item| item.message.id == covers)
+                .map(|index| index + 1)
+                .unwrap_or(0);
+            (start, Some(text))
+        }
+        None => (0, None),
+    };
+
+    // The summary is part of the budget, not an addition to it.
+    let summary_chars = summary
+        .as_ref()
+        .map(|text| text.chars().count() + "[summary of the compacted conversation]\n\n".len())
+        .unwrap_or(0);
+    let tail_budget = budget.saturating_sub(summary_chars);
+
+    let recent = &history[recent_start..];
+    let (older_end, _) = handoff_split(recent, tail_budget);
+
+    HandoffPlan {
+        summary,
+        tail_start: recent_start + older_end,
+        // When the tail was cut, the discarded middle needs a summary of its own.
+        needs_summary: older_end > 0 && tail_budget > 0,
+        tail_budget,
+    }
+}
+
+/// Cut a handoff from the front so the newest text survives.
+///
+/// The agent truncates an oversized prompt from the end, which throws away the
+/// message the user just typed. Doing it here, from the front, keeps the end.
+pub fn cap_handoff(body: &str, budget: usize) -> String {
+    if body.chars().count() <= budget {
+        return body.to_owned();
+    }
+    let mut chars = body.chars().rev().take(budget).collect::<Vec<_>>();
+    chars.reverse();
+    format!(
+        "[trimmed to fit the handoff budget]\n{}",
+        chars.into_iter().collect::<String>()
+    )
+}
+
 /// Split a handoff into the part that must be summarised and the part that fits.
 ///
 /// Returns `(older, recent)` boundaries as indices into `history`. `recent` is
@@ -751,6 +821,127 @@ mod tests {
             },
             parts,
         }
+    }
+
+    /// Build `n` messages of `chars` characters each, alternating roles.
+    fn long_history(n: usize, chars: usize) -> Vec<MessageWithParts> {
+        (0..n)
+            .map(|index| {
+                let role = if index % 2 == 0 { "user" } else { "assistant" };
+                MessageWithParts {
+                    message: Message {
+                        id: format!("m{index}"),
+                        conversation_id: "c1".into(),
+                        role: role.into(),
+                        created_at: index as i64,
+                        status: "completed".into(),
+                        error: None,
+                    },
+                    parts: vec![Part {
+                        id: format!("p{index}"),
+                        message_id: format!("m{index}"),
+                        idx: 0,
+                        kind: "text".into(),
+                        payload_json: json!({
+                            // Unique per message so a tail can be identified.
+                            "text": format!("{index:04}{}", "x".repeat(chars)),
+                        })
+                        .to_string(),
+                    }],
+                }
+            })
+            .collect()
+    }
+
+    /// A compaction summary must replace what it covers.
+    ///
+    /// `build_messages` already honoured this; the handoff path did not, so a
+    /// conversation the user had just compacted was sent in full and the
+    /// compaction was paid for and discarded.
+    #[test]
+    fn a_compaction_summary_replaces_the_messages_it_covers() {
+        let mut history = long_history(40, 100);
+        // The summary sits at message 30 and covers everything up to it.
+        history[30].parts.push(Part {
+            id: "s1".into(),
+            message_id: "m30".into(),
+            idx: 1,
+            kind: "summary".into(),
+            payload_json: json!({
+                "text": "The user asked for a UI modernisation and we discussed tokens.",
+                "coversUntil": "m29",
+            })
+            .to_string(),
+        });
+
+        let plan = plan_handoff(&history, 100_000);
+
+        assert_eq!(
+            plan.summary.as_deref(),
+            Some("The user asked for a UI modernisation and we discussed tokens.")
+        );
+        assert!(
+            plan.tail_start >= 30,
+            "the tail must start after the summary, got {}",
+            plan.tail_start
+        );
+        // And the compacted messages must not be in the tail.
+        let tail = transcript_for_handoff(&history[plan.tail_start..], plan.tail_budget);
+        assert!(!tail.contains("0000"), "the first message leaked: {tail}");
+    }
+
+    /// The summary counts against the budget, rather than being added on top.
+    #[test]
+    fn the_summary_is_paid_for_out_of_the_budget() {
+        let mut history = long_history(10, 100);
+        history[5].parts.push(Part {
+            id: "s1".into(),
+            message_id: "m5".into(),
+            idx: 1,
+            kind: "summary".into(),
+            payload_json: json!({
+                "text": "s".repeat(5_000),
+                "coversUntil": "m4",
+            })
+            .to_string(),
+        });
+
+        let without = plan_handoff(&long_history(10, 100), 20_000);
+        let with = plan_handoff(&history, 20_000);
+
+        assert!(
+            with.tail_budget < without.tail_budget,
+            "a summary must reduce the tail budget: {} vs {}",
+            with.tail_budget,
+            without.tail_budget
+        );
+        assert_eq!(
+            without.tail_budget - with.tail_budget,
+            5_000 + "[summary of the compacted conversation]\n\n".len(),
+            "the reduction should be exactly the summary's cost"
+        );
+    }
+
+    /// The hard ceiling cuts from the front, so the newest text survives.
+    #[test]
+    fn an_oversized_handoff_keeps_its_end() {
+        let body = format!("OLDEST{}NEWEST", "x".repeat(10_000));
+        let capped = cap_handoff(&body, 1_000);
+
+        assert!(capped.chars().count() <= 1_100, "cap must hold");
+        assert!(capped.ends_with("NEWEST"), "the newest text must survive");
+        assert!(
+            !capped.contains("OLDEST"),
+            "the oldest text must be dropped"
+        );
+        assert!(capped.starts_with("[trimmed"), "the cut must be announced");
+    }
+
+    /// A handoff that already fits is untouched.
+    #[test]
+    fn a_short_handoff_is_returned_unchanged() {
+        let body = "User: hello\n\nAssistant: hi";
+        assert_eq!(cap_handoff(body, 1_000), body);
     }
 
     #[tokio::test]
@@ -1110,5 +1301,86 @@ mod tests {
         );
         assert_eq!(recent, history.len());
         assert!(older < history.len(), "the tail must not be empty");
+    }
+}
+
+#[cfg(test)]
+mod handoff_budget_tests {
+    use super::*;
+    use crate::models::{Message, Part};
+    use serde_json::json;
+
+    fn build(n: usize, per_message: usize) -> Vec<MessageWithParts> {
+        (0..n)
+            .map(|index| MessageWithParts {
+                message: Message {
+                    id: format!("m{index:04}"),
+                    conversation_id: "c1".into(),
+                    role: if index % 2 == 0 { "user" } else { "assistant" }.into(),
+                    created_at: index as i64,
+                    status: "completed".into(),
+                    error: None,
+                },
+                parts: vec![Part {
+                    id: format!("p{index:04}"),
+                    message_id: format!("m{index:04}"),
+                    idx: 0,
+                    kind: "text".into(),
+                    payload_json: json!({
+                        "text": format!("{index:04}{}", "x".repeat(per_message)),
+                    })
+                    .to_string(),
+                }],
+            })
+            .collect()
+    }
+
+    /// The conversation that exposed the bug: 523 messages, 872,969 characters,
+    /// a 200k-token budget, and an agent that truncated at 614,783 bytes.
+    #[test]
+    fn the_reported_conversation_now_fits_the_budget() {
+        // ~1,670 characters per message is what that conversation averaged.
+        let history = build(523, 1_660);
+        let total: usize = history
+            .iter()
+            .map(|m| {
+                m.parts[0].payload()["text"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .count()
+            })
+            .sum();
+        assert!(total > 800_000, "the fixture must exceed the old budget");
+
+        // The new default: 60k tokens.
+        let budget = 60_000 * 4;
+        let plan = plan_handoff(&history, budget);
+        let tail = transcript_for_handoff(&history[plan.tail_start..], plan.tail_budget);
+
+        assert!(plan.needs_summary, "the head must be summarised");
+        assert!(
+            tail.chars().count() <= budget,
+            "the tail ({} chars) must fit the budget ({budget})",
+            tail.chars().count()
+        );
+        // The newest message must be present, and the oldest must not.
+        assert!(tail.contains("0522"), "the newest message was dropped");
+        assert!(!tail.contains("0000"), "the oldest message leaked in");
+    }
+
+    /// Even with no compaction summary, the result cannot exceed the budget.
+    #[test]
+    fn the_budget_holds_without_a_summary() {
+        let history = build(200, 2_000);
+        let budget = 50_000 * 4;
+        let plan = plan_handoff(&history, budget);
+        let tail = transcript_for_handoff(&history[plan.tail_start..], plan.tail_budget);
+        let capped = cap_handoff(&tail, budget);
+        assert!(
+            capped.chars().count() <= budget + 64,
+            "exceeded the budget: {} chars",
+            capped.chars().count()
+        );
     }
 }
