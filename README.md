@@ -200,7 +200,7 @@ The repository includes a mock MCP/LLM server for integration tests:
 cargo run -p mcp-mock
 ```
 
-Current verification: **278 Vitest tests and 396 Rust tests** pass on Ubuntu and Windows in CI. Playwright covers the browser flows locally. The native Tauri bundles are built by the tag workflow on Windows and Linux.
+Current verification: **278 Vitest tests and 409 Rust tests** pass on Ubuntu and Windows in CI. Playwright covers the browser flows locally. The native Tauri bundles are built by the tag workflow on Windows and Linux.
 
 ## Documentation
 
