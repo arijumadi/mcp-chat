@@ -664,9 +664,12 @@ impl ChatEngine {
                 status: crate::events::TurnStatus::Compacting,
                 message: Some("Summarising the conversation for the new agent…".into()),
             });
-            let to_summarise_end = plan.tail_start.min(earlier.len());
+            // Every message, not just the part before the tail. The tail used
+            // to be excluded because it travelled verbatim; now the summary is
+            // the whole handoff, so dropping those turns here and not sending
+            // them there made them vanish from both.
             let summary = self
-                .summarize_for_handoff(conversation_id, &earlier[..to_summarise_end], cancel)
+                .summarize_for_handoff(conversation_id, earlier, cancel)
                 .await;
             let _ = self.events.send(CoreEvent::Status {
                 conversation_id: conversation_id.to_owned(),
@@ -737,8 +740,43 @@ impl ChatEngine {
         let conversation = conversations::get(&self.db.pool, conversation_id)
             .await
             .ok()?;
-        let (provider, model, api_key, _context_window, max_tokens) =
+        let (provider, model, api_key, context_window, max_tokens) =
             self.resolve(&conversation).await.ok()?;
+
+        // The whole conversation is now summarised, not just the head, so the
+        // request itself has to fit. Leave a quarter of the window for the
+        // instruction and the answer, and drop whole messages from the *front*
+        // when it does not: the newest turns are what the summary must describe.
+        let budget_chars = ((context_window as usize).saturating_mul(3) / 4)
+            .saturating_mul(CHARS_PER_TOKEN)
+            .max(20_000);
+        // Walk from the end, keeping turns while they fit. The newest are the
+        // ones the summary must describe, so those are the ones to keep.
+        let mut kept_from = older.len();
+        let mut used = 0usize;
+        for index in (0..older.len()).rev() {
+            let chars =
+                crate::agent::context::estimate_message_chars(&older[index]).saturating_add(2);
+            // The first message is taken however large it is, so a single huge
+            // turn still gets summarised rather than returning nothing.
+            if used.saturating_add(chars) > budget_chars && kept_from < older.len() {
+                break;
+            }
+            used = used.saturating_add(chars);
+            kept_from = index;
+        }
+        let older = &older[kept_from..];
+        if older.is_empty() {
+            return None;
+        }
+        if kept_from > 0 {
+            tracing::warn!(
+                conversation = %conversation_id,
+                dropped = kept_from,
+                "the conversation is larger than the model window; summarising the \
+                 newest turns only"
+            );
+        }
         // The whole provider budget, not a slice of it. A reasoning model spends
         // part of this on its own thinking before writing a character, so a cap
         // intended for the summary alone truncates the summary itself: one
@@ -749,9 +787,12 @@ impl ChatEngine {
         if messages.is_empty() {
             return None;
         }
+        // Not `COMPACTION_INSTRUCTION`: that one promises the newest messages are
+        // kept verbatim, which is false here -- this summary is the whole
+        // handoff, so the model has to describe the latest state itself.
         messages.push(crate::llm::ChatMessage::text(
             crate::llm::ChatRole::User,
-            crate::agent::runner::COMPACTION_INSTRUCTION,
+            crate::agent::runner::handoff_instruction(),
         ));
         let request = crate::llm::ChatRequest {
             kind,

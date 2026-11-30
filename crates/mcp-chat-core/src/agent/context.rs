@@ -1506,6 +1506,30 @@ mod handoff_budget_tests {
         assert!(!body.contains("0100"), "history leaked into the handoff");
     }
 
+    /// The instruction handed to the summariser must not promise that the
+    /// newest turns are kept elsewhere.
+    ///
+    /// `COMPACTION_INSTRUCTION` says exactly that, which is true for `/compact`
+    /// and false for a handoff: the summary is all the new agent gets. Told
+    /// otherwise, the model left the most recent work out, and the tail was not
+    /// sent either -- so it was missing from both.
+    #[test]
+    fn the_handoff_instruction_says_it_is_the_whole_context() {
+        let instruction = crate::agent::runner::handoff_instruction();
+        assert!(
+            instruction.contains("entire"),
+            "it must say the summary is the whole context"
+        );
+        assert!(
+            !instruction.contains("are retained verbatim"),
+            "it must not promise a tail that is not sent"
+        );
+        assert!(
+            instruction.contains("## Active") && instruction.contains("## Next move"),
+            "the sections the newest work belongs in must still be there"
+        );
+    }
+
     /// The plan reserves room for the summary it is about to ask for.
     #[test]
     fn a_plan_that_needs_a_summary_leaves_room_for_it() {

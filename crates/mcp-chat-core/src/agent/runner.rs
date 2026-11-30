@@ -50,6 +50,41 @@ Rules:
 - Write in the same language as the conversation.
 - Do not answer the conversation, call tools, or add commentary."#;
 
+/// The same sections, for a summary that will be the *only* thing carried.
+///
+/// The instruction above says the newest messages are kept verbatim, which is
+/// true for `/compact` -- they stay in the transcript -- but false for an ACP
+/// handoff, where the summary is all the new agent receives. Telling the model
+/// otherwise made it leave the most recent work out of the summary, because it
+/// assumed that part was already covered. Then the tail was dropped, and the
+/// last turns were missing from both.
+pub(crate) const HANDOFF_INSTRUCTION: &str = r#"Handoff task: write the summary that a different agent will receive as the *entire* context of this conversation. Nothing else from this conversation will be passed along except the user's next message, which is not part of this request.
+
+Because the newest turns are the most important and will not be sent separately, the `## Active` and `## Next move` sections must describe them precisely: the actual state right now, the last request, what was just decided or rejected, and the concrete next action. Quote exact identifiers, file paths and commands.
+
+Return only Markdown with exactly these sections. If a section has no content, write "(none)".
+
+## Objective
+## Requirements and constraints
+## Decisions
+## Completed
+## Active
+## Blockers
+## Next move
+## Relevant files and commands
+
+Rules:
+- Preserve exact file paths, identifiers, commands, errors, and user constraints.
+- Do not invent details; mark uncertainty instead.
+- If the conversation above opens with an earlier summary, merge it: keep still-true facts, remove stale facts, and add new facts.
+- Write in the same language as the conversation.
+- Do not answer the conversation, call tools, or add commentary."#;
+
+/// The instruction for a summary that replaces the whole conversation.
+pub(crate) fn handoff_instruction() -> &'static str {
+    HANDOFF_INSTRUCTION
+}
+
 /// Longest focus text accepted for a manual compaction.
 const MAX_COMPACTION_FOCUS: usize = 2_000;
 
