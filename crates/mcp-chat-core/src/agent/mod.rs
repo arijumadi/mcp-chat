@@ -652,6 +652,12 @@ impl ChatEngine {
         // summary under a wall of transcript. The newest message is carried by
         // the prompt itself, which `run_turn` appends after this block.
         let verbatim = !plan.needs_summary;
+        // What actually travelled, not what was attempted. The old field was
+        // `!verbatim`, which reports the *plan*: when the conversation did not
+        // fit, it said `summarised=true` even though the summary had failed
+        // twice and the body was a 167 kB verbatim fallback. That log line is
+        // what made this report hard to diagnose.
+        let mut summarised = false;
         let body = if verbatim {
             let tail = crate::agent::context::transcript_for_handoff(
                 &earlier[plan.tail_start.min(earlier.len())..],
@@ -679,7 +685,10 @@ impl ChatEngine {
             match summary {
                 // The summary already covers the stored compaction, because it
                 // was built from a slice that included it.
-                Some(summary) => format!("[summary of the conversation so far]\n{summary}\n"),
+                Some(summary) => {
+                    summarised = true;
+                    format!("[summary of the conversation so far]\n{summary}\n")
+                }
                 // Summarising needs a provider. Without one, fall back to the
                 // recent tail and say plainly that the older part is missing.
                 None => {
@@ -709,10 +718,11 @@ impl ChatEngine {
             conversation = %conversation_id,
             budget,
             sent = body.chars().count(),
-            // Whether a summary actually travelled, not merely whether one was
-            // stored. The old field reported only the stored kind, so a
-            // generated summary looked like no summary at all.
-            summarised = !verbatim,
+            // Whether a summary actually travelled. The old field was
+            // `!verbatim`, i.e. what the *plan* wanted, so a failed summary --
+            // body replaced by the verbatim fallback -- still logged
+            // `summarised=true`. That is what made this bug invisible.
+            summarised,
             stored_compaction = plan.summary.is_some(),
             "ACP handoff built"
         );
@@ -800,7 +810,12 @@ impl ChatEngine {
                 base_url: provider.base_url.clone(),
                 api_key: api_key.clone(),
                 model: model.clone(),
-                system: None,
+                // The summariser had no system prompt at all, so the model
+                // carried on the conversation instead of summarising it. In one
+                // real case the conversation was *about* the handoff prompt, so
+                // the model explained that prompt back -- twice -- and the
+                // handoff fell back to 167 kB of verbatim history.
+                system: Some(crate::agent::runner::handoff_system_prompt().to_owned()),
                 messages: messages.clone(),
                 tools: Vec::new(),
                 tool_choice: crate::llm::ToolChoice::None,

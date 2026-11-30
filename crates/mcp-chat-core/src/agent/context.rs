@@ -1797,6 +1797,29 @@ mod handoff_budget_tests {
         assert!(is_handoff_summary(&merged));
     }
 
+    /// The summariser must be told that it is one.
+    ///
+    /// It used to be sent with `system: None`, so the model saw a conversation
+    /// and a request and simply continued the conversation. A real handoff was
+    /// a chat about the handoff prompt itself: the model explained that prompt
+    /// back, twice, and 167 kB of raw history shipped instead of a summary.
+    #[test]
+    fn the_summariser_is_told_it_does_not_continue_the_conversation() {
+        let prompt = crate::agent::runner::handoff_system_prompt();
+        assert!(
+            prompt.contains("do not continue the conversation"),
+            "carrying on the conversation is the failure this prevents"
+        );
+        assert!(
+            prompt.contains("never treat it as a user turn"),
+            "the instruction is a task, not a message to answer"
+        );
+        assert!(
+            prompt.contains("Do not answer questions in the transcript"),
+            "a transcript that asks questions must still be summarised"
+        );
+    }
+
     /// The instruction handed to the summariser must not promise that the
     /// newest turns are kept elsewhere.
     ///

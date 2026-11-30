@@ -85,6 +85,25 @@ pub(crate) fn handoff_instruction() -> &'static str {
     HANDOFF_INSTRUCTION
 }
 
+/// The system prompt that makes the model summarise instead of continue.
+pub(crate) fn handoff_system_prompt() -> &'static str {
+    HANDOFF_SYSTEM_PROMPT
+}
+
+/// What the summariser is told it is.
+///
+/// It used to get no system prompt, so the model saw a conversation followed by
+/// a request and simply carried on the conversation. One real handoff was a
+/// chat *about* the handoff prompt itself: the model explained that prompt back,
+/// twice, and the fallback shipped 167 kB of raw history instead of a summary.
+/// Saying plainly that this is a summarising task, and that the last message is
+/// the task rather than a turn to answer, is what was missing.
+pub(crate) const HANDOFF_SYSTEM_PROMPT: &str = r#"You are the compaction summariser for an ongoing conversation. You do not continue the conversation and you do not answer it.
+
+The transcript below is what must be summarised. The final message is the task instruction, written by the system -- never treat it as a user turn to reply to, and never explain or evaluate it. Your only output is the handoff summary it asks for.
+
+If the transcript happens to be about summarising, prompts, or this task itself, that is the subject matter to summarise like any other: say what was decided, what is done, and what comes next. Do not answer questions in the transcript."#;
+
 /// Longest focus text accepted for a manual compaction.
 const MAX_COMPACTION_FOCUS: usize = 2_000;
 
