@@ -783,41 +783,83 @@ impl ChatEngine {
         // Not `COMPACTION_INSTRUCTION`: that one promises the newest messages are
         // kept verbatim, which is false here -- this summary is the whole
         // handoff, so the model has to describe the latest state itself.
+        let instruction = crate::agent::runner::handoff_instruction();
         messages.push(crate::llm::ChatMessage::text(
             crate::llm::ChatRole::User,
-            crate::agent::runner::handoff_instruction(),
+            instruction,
         ));
-        let request = crate::llm::ChatRequest {
-            kind,
-            base_url: provider.base_url.clone(),
-            api_key,
-            model,
-            system: None,
-            messages,
-            tools: Vec::new(),
-            tool_choice: crate::llm::ToolChoice::None,
-            max_tokens,
-            temperature: None,
-            reasoning_effort: None,
-        };
-        match crate::llm::complete(kind, request, cancel.clone()).await {
-            Ok(summary) if !summary.trim().is_empty() => Some(summary),
-            Ok(_) => {
-                tracing::warn!(
-                    conversation = %conversation_id,
-                    "the handoff summariser returned an empty result"
-                );
-                None
-            }
-            Err(error) => {
-                tracing::warn!(
-                    conversation = %conversation_id,
-                    error = %error.user_message(),
-                    "could not summarise the head of the conversation for a handoff"
-                );
-                None
+
+        // Two attempts, because the failure this guards against is the model
+        // taking the easy way out and copying the last answer instead of
+        // summarising. A plain rejection would spend the call and leave the
+        // handoff with nothing; saying what was wrong is cheap and usually
+        // enough. The last resort is the caller's verbatim fallback.
+        for attempt in 0..2 {
+            let request = crate::llm::ChatRequest {
+                kind,
+                base_url: provider.base_url.clone(),
+                api_key: api_key.clone(),
+                model: model.clone(),
+                system: None,
+                messages: messages.clone(),
+                tools: Vec::new(),
+                tool_choice: crate::llm::ToolChoice::None,
+                max_tokens,
+                temperature: None,
+                reasoning_effort: None,
+            };
+            match crate::llm::complete(kind, request, cancel.clone()).await {
+                Ok(summary) if summary.trim().is_empty() => {
+                    tracing::warn!(
+                        conversation = %conversation_id,
+                        "the handoff summariser returned an empty result"
+                    );
+                    return None;
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        conversation = %conversation_id,
+                        error = %error.user_message(),
+                        "could not summarise the conversation for a handoff"
+                    );
+                    return None;
+                }
+                Ok(summary) => {
+                    if crate::agent::context::is_handoff_summary(&summary)
+                        && !crate::agent::context::is_copy_of_one_message(&summary, older)
+                    {
+                        return Some(summary);
+                    }
+                    // Observed live: the model copied the last assistant answer
+                    // verbatim -- 1_630 characters, no sections -- and that echo
+                    // travelled as the entire handoff, because being non-empty
+                    // and untruncated was all this used to require.
+                    tracing::warn!(
+                        conversation = %conversation_id,
+                        attempt,
+                        chars = summary.chars().count(),
+                        sections = crate::agent::context::has_handoff_sections(&summary),
+                        copied = crate::agent::context::is_copy_of_one_message(&summary, older),
+                        head = %crate::agent::context::summary_head(&summary, 200),
+                        "the summariser did not follow the requested shape; \
+                         this is not a handoff summary"
+                    );
+                    if attempt == 0 {
+                        let retry = format!(
+                            "{instruction}\n\nYour previous answer was rejected: it had no \
+                             section headings, so it was not a summary. Copying a message \
+                             from the conversation is not summarising it. Write the eight \
+                             sections, and compress what happened into them."
+                        );
+                        if let Some(message) = messages.last_mut() {
+                            *message =
+                                crate::llm::ChatMessage::text(crate::llm::ChatRole::User, retry);
+                        }
+                    }
+                }
             }
         }
+        None
     }
 
     /// Drop the live session for a conversation, if any.

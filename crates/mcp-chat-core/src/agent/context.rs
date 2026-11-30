@@ -824,6 +824,96 @@ pub fn handoff_block(transcript: &str) -> String {
     )
 }
 
+/// Sections every handoff summary must contain.
+///
+/// Both instructions ask for exactly these, so a result without them did not
+/// follow the task. Observed live: a conversation whose last assistant turn was
+/// a long answer produced a "summary" that was that answer copied verbatim --
+/// no sections, no compression, 1_630 characters of echo. It passed every check
+/// there was (non-empty, not truncated), travelled as the whole handoff, and the
+/// new agent was told this was the conversation so far.
+pub const HANDOFF_SECTIONS: [&str; 8] = [
+    "Objective",
+    "Requirements and constraints",
+    "Decisions",
+    "Completed",
+    "Active",
+    "Blockers",
+    "Next move",
+    "Relevant files and commands",
+];
+
+/// How many of the eight headings a summary may omit and still travel.
+///
+/// Not zero: a model that merges two thin sections is doing what it was asked,
+/// and throwing its work away would spend a model call for nothing. Half the
+/// shape must be recognisably there -- an echo of a message has none.
+pub const MISSING_SECTIONS_ALLOWED_MAX: usize = 4;
+
+/// Whether `summary` is shaped like the handoff summary that was requested.
+///
+/// Checks the section headings, not their contents: a section may honestly say
+/// "(none)", and insisting on prose would fail every short conversation. What
+/// this rejects is a result that is not a summary at all.
+///
+/// Headings are matched at the start of a line, because that is what makes them
+/// headings. Substring matching counted the real echo as valid: it quoted
+/// "`## Active`" and "`## Next move`" inside sentences while summarising nothing.
+pub fn is_handoff_summary(summary: &str) -> bool {
+    !is_copy_of_one_message(summary, &[]) && has_handoff_sections(summary)
+}
+
+/// Whether the summary merely repeats one of the transcript's own messages.
+///
+/// Shape alone is not enough. A conversation can end with an assistant answer
+/// that already has the eight headings -- the user asked for a report, or an
+/// earlier handoff wrote one -- and copying that message would pass a headings
+/// check while summarising nothing. A summary that is one message, verbatim, did
+/// not compress anything: it is the echo, whatever its shape.
+pub fn is_copy_of_one_message(summary: &str, history: &[MessageWithParts]) -> bool {
+    let summary = summary.trim();
+    if summary.is_empty() {
+        return false;
+    }
+    history.iter().any(|item| {
+        let mut text = String::new();
+        for part in &item.parts {
+            if part.kind == "text" {
+                if let Some(body) = part.payload().get("text").and_then(|value| value.as_str()) {
+                    text.push_str(body);
+                }
+            }
+        }
+        !text.trim().is_empty() && text.trim() == summary
+    })
+}
+
+/// Whether the eight headings are present, each at the start of a line.
+pub fn has_handoff_sections(summary: &str) -> bool {
+    let present = HANDOFF_SECTIONS
+        .iter()
+        .filter(|section| {
+            let heading = format!("## {section}");
+            summary
+                .lines()
+                .any(|line| line.trim_end().starts_with(&heading))
+        })
+        .count();
+    present
+        >= HANDOFF_SECTIONS
+            .len()
+            .saturating_sub(MISSING_SECTIONS_ALLOWED_MAX)
+}
+
+/// The first few lines of a rejected summary, for the log.
+pub fn summary_head(summary: &str, chars: usize) -> String {
+    summary
+        .chars()
+        .take(chars)
+        .collect::<String>()
+        .replace('\n', " ")
+}
+
 pub fn transcript_for_summary(history: &[MessageWithParts]) -> String {
     let mut out = String::new();
     for message in history {
@@ -1608,6 +1698,103 @@ mod handoff_budget_tests {
         let plan = plan_handoff(&history, 100_000);
         assert!(!plan.needs_summary, "nothing to cut, nothing to summarise");
         assert_eq!(plan.tail_start, 0, "the tail starts at the first message");
+    }
+
+    /// A summary must be shaped like one, or it is not a summary.
+    ///
+    /// Observed live: a conversation whose last assistant turn was a long answer
+    /// produced a handoff that was that answer copied verbatim -- 1_630
+    /// characters, no section headings. It passed every check (non-empty, not
+    /// truncated) and travelled to the new agent as the whole conversation.
+    /// The engine's actual condition, assembled so tests can call it.
+    fn is_handoff_summary_with(summary: &str, history: &[MessageWithParts]) -> bool {
+        is_handoff_summary(summary) && !is_copy_of_one_message(summary, history)
+    }
+
+    #[test]
+    fn an_echoed_message_is_not_a_handoff_summary() {
+        // Copied from the real handoff an agent received: the last assistant
+        // answer, verbatim, 1_628 characters. Note that it mentions `## Active`
+        // and `## Next move` -- inside a table cell, quoting the instruction --
+        // which is why headings must start a line to count.
+        let echo = concat!(
+            "Itu instruksi `HANDOFF_INSTRUCTION` yang sekarang terkirim. ",
+            "Saya cocokkan dengan teks di kode.\n\n",
+            "## Yang sudah benar\n\n",
+            "| Kalimat | Menambal |\n| --- | --- |\n",
+            "| *\"the `## Active` and `## Next move` sections must describe them\"* ",
+            "| pesan terakhir wajib masuk summary |\n\n",
+            "Mau saya tambahkan, atau biarkan dulu?",
+        );
+        assert!(
+            !is_handoff_summary(echo),
+            "a quoted heading inside a sentence is not a section"
+        );
+        assert!(!is_handoff_summary("OK"));
+        assert!(!is_handoff_summary(""));
+    }
+
+    /// A copy that happens to have the right headings is still a copy.
+    ///
+    /// Shape alone cannot settle this: a conversation can end with an assistant
+    /// answer that already lists the eight sections, and copying it would pass a
+    /// headings check while summarising nothing. The engine compares against the
+    /// transcript it sent, so a verbatim message is rejected whatever it looks
+    /// like.
+    #[test]
+    fn a_message_copied_verbatim_is_rejected_even_with_headings() {
+        let report = HANDOFF_SECTIONS
+            .iter()
+            .map(|section| format!("## {section}\nSomething happened in {section}."))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let history = super::tests::long_history(4, 100);
+
+        // It looks like a summary...
+        assert!(has_handoff_sections(&report));
+        // ...but it is not in the transcript, so it is not a copy.
+        assert!(!is_copy_of_one_message(&report, &history));
+
+        // Put that same text in the transcript: now it is one message verbatim.
+        let mut with_report = history;
+        with_report[3].parts[0].payload_json =
+            serde_json::json!({ "kind": "text", "text": report.clone() }).to_string();
+        assert!(
+            is_copy_of_one_message(&report, &with_report),
+            "the answer it copied must be recognised"
+        );
+        assert!(
+            !is_handoff_summary_with(&report, &with_report),
+            "so the pair of checks must reject it"
+        );
+    }
+
+    /// A heading only counts at the start of its own line.
+    #[test]
+    fn a_heading_quoted_in_prose_does_not_count() {
+        let mut prose = String::new();
+        for section in HANDOFF_SECTIONS {
+            prose.push_str(&format!("The section is called `## {section}`.\n"));
+        }
+        assert!(
+            !is_handoff_summary(&prose),
+            "naming a section is not writing it"
+        );
+    }
+
+    /// The requested shape passes, including honest "(none)" sections.
+    #[test]
+    fn the_requested_shape_is_accepted() {
+        let full = HANDOFF_SECTIONS
+            .iter()
+            .map(|section| format!("## {section}\n(none)"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        assert!(is_handoff_summary(&full));
+
+        // A model that merges two thin sections is still summarising.
+        let merged = full.replace("## Blockers\n(none)\n\n", "");
+        assert!(is_handoff_summary(&merged));
     }
 
     /// The instruction handed to the summariser must not promise that the
