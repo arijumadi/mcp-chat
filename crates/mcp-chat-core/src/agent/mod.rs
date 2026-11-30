@@ -697,6 +697,13 @@ impl ChatEngine {
 
         let oversized = body.chars().count() > budget;
         let body = crate::agent::context::cap_handoff(&body, budget);
+        // The head of what the agent actually reads. Debug level: it is what
+        // settles a report of "the summary was wrong", and silent otherwise.
+        tracing::debug!(
+            conversation = %conversation_id,
+            head = %body.chars().take(600).collect::<String>().replace('\n', " "),
+            "handoff head"
+        );
 
         tracing::info!(
             conversation = %conversation_id,
@@ -750,21 +757,7 @@ impl ChatEngine {
         let budget_chars = ((context_window as usize).saturating_mul(3) / 4)
             .saturating_mul(CHARS_PER_TOKEN)
             .max(20_000);
-        // Walk from the end, keeping turns while they fit. The newest are the
-        // ones the summary must describe, so those are the ones to keep.
-        let mut kept_from = older.len();
-        let mut used = 0usize;
-        for index in (0..older.len()).rev() {
-            let chars =
-                crate::agent::context::estimate_message_chars(&older[index]).saturating_add(2);
-            // The first message is taken however large it is, so a single huge
-            // turn still gets summarised rather than returning nothing.
-            if used.saturating_add(chars) > budget_chars && kept_from < older.len() {
-                break;
-            }
-            used = used.saturating_add(chars);
-            kept_from = index;
-        }
+        let kept_from = crate::agent::context::summariser_start(older, budget_chars);
         let older = &older[kept_from..];
         if older.is_empty() {
             return None;

@@ -619,27 +619,43 @@ pub fn plan_handoff(history: &[MessageWithParts], budget: usize) -> HandoffPlan 
     let available = budget.saturating_sub(summary_chars);
 
     let recent = &history[recent_start..];
-    // First pass: does anything need summarising at all?
-    let (older_end, _) = handoff_split(recent, available);
-    let needs_summary = older_end > 0 && available > 0;
+    if available == 0 {
+        // No room even for a summary. Nothing useful can travel; say so with an
+        // empty plan rather than a tail that would be truncated to nothing.
+        return HandoffPlan {
+            summary,
+            tail_start: history.len(),
+            needs_summary: false,
+            tail_budget: 0,
+        };
+    }
 
-    // A summary this plan asks for must also be paid for. Reserving its room
-    // *after* the decision, then re-splitting, keeps the tail inside the budget.
-    // The engine replaces the reservation with the real length once the summary
-    // arrives, and caps the result; what matters here is that the tail never
-    // assumes the whole budget when a summary is coming.
-    let tail_budget = if needs_summary {
-        available.saturating_sub(HANDOFF_SUMMARY_RESERVE)
-    } else {
-        available
-    };
+    // Would the whole conversation fit without any summary?
+    let (fits_without_summary, _) = handoff_split(recent, available);
+    if fits_without_summary == 0 && available > 0 {
+        // Nothing needs cutting, so nothing needs summarising.
+        return HandoffPlan {
+            summary,
+            tail_start: recent_start,
+            needs_summary: false,
+            tail_budget: available,
+        };
+    }
+
+    // A summary is needed. Reserve its room, but never more than half the
+    // available budget: a reserve larger than the budget used to drive
+    // `tail_budget` to zero, which then reported `needs_summary: false` and sent
+    // an empty handoff. With a small budget the summary simply has less room.
+    let reserve = HANDOFF_SUMMARY_RESERVE.min(available / 2);
+    let tail_budget = available.saturating_sub(reserve);
     let (older_end, _) = handoff_split(recent, tail_budget);
 
     HandoffPlan {
         summary,
         tail_start: recent_start + older_end,
-        // When the tail was cut, the discarded middle needs a summary of its own.
-        needs_summary: older_end > 0 && tail_budget > 0,
+        // The discarded middle needs a summary of its own. True even when the
+        // tail is empty: the summary is then the entire handoff.
+        needs_summary: older_end > 0,
         tail_budget,
     }
 }
@@ -691,6 +707,27 @@ pub fn handoff_split(history: &[MessageWithParts], budget_chars: usize) -> (usiz
         start -= 1;
     }
     (start, history.len())
+}
+
+/// Where to start the slice handed to the summariser, keeping the newest.
+///
+/// The summariser reads the whole conversation now, so its request has to fit
+/// the model window too. Whole messages are dropped from the *front*: a summary
+/// is asked to describe the current state, which lives at the end. The first
+/// message is kept however large it is, so a single long turn still produces a
+/// summary instead of nothing.
+pub fn summariser_start(history: &[MessageWithParts], budget_chars: usize) -> usize {
+    let mut kept_from = history.len();
+    let mut used = 0usize;
+    for index in (0..history.len()).rev() {
+        let chars = estimate_message_chars(&history[index]).saturating_add(2);
+        if used.saturating_add(chars) > budget_chars && kept_from < history.len() {
+            break;
+        }
+        used = used.saturating_add(chars);
+        kept_from = index;
+    }
+    kept_from
 }
 
 /// Estimate the characters one stored message contributes to a handoff.
@@ -1504,6 +1541,73 @@ mod handoff_budget_tests {
         );
         // None of the raw messages may appear.
         assert!(!body.contains("0100"), "history leaked into the handoff");
+    }
+
+    /// The summariser keeps the newest turns when the request has to be cut.
+    ///
+    /// The tail used to be excluded from the summary -- correct while it
+    /// travelled verbatim. Once the handoff stopped carrying a tail, those turns
+    /// were neither summarised nor sent, and vanished. The whole conversation
+    /// now goes in, trimmed from the front when it does not fit.
+    #[test]
+    fn the_summariser_keeps_the_newest_turns() {
+        let history = super::tests::long_history(20, 500);
+        // Room for exactly ten of the twenty messages: "0000" plus 500 chars,
+        // the +8 the estimator adds for the role prefix, and +2 for the
+        // separator between messages.
+        let start = summariser_start(&history, 10 * 514);
+        assert_eq!(start, 10, "it must drop the oldest half, not the newest");
+        assert_eq!(
+            history[start..].last().map(|item| item.message.id.as_str()),
+            Some("m19"),
+            "the newest message must survive the trim"
+        );
+
+        // A request that fits is passed through whole.
+        assert_eq!(summariser_start(&history, 1_000_000), 0);
+    }
+
+    /// Even a request smaller than one message summarises something.
+    #[test]
+    fn the_summariser_never_returns_an_empty_slice() {
+        let history = super::tests::long_history(20, 500);
+        assert_eq!(
+            summariser_start(&history, 100),
+            19,
+            "the last message is kept"
+        );
+    }
+
+    /// A budget smaller than the summary reserve must still summarise.
+    ///
+    /// Observed live: with `acp.handoff_tokens=2000`, the reserve (12,000) was
+    /// larger than the budget (8,000), so `tail_budget` became 0, which made
+    /// `needs_summary` false. The engine sent an empty handoff -- 13 characters
+    /// -- and the agent answered from nothing.
+    #[test]
+    fn a_small_budget_still_produces_a_summary() {
+        let history = super::tests::long_history(40, 1_000);
+        let budget = 8_000; // 2,000 tokens, well under the 12,000 reserve
+        let plan = plan_handoff(&history, budget);
+
+        assert!(
+            plan.needs_summary,
+            "a conversation larger than the budget must be summarised, \
+             whatever the reserve"
+        );
+        assert!(
+            plan.tail_start < history.len(),
+            "and the summary needs a boundary to work from"
+        );
+    }
+
+    /// A conversation that fits is not summarised at all.
+    #[test]
+    fn a_conversation_that_fits_needs_no_summary() {
+        let history = super::tests::long_history(5, 100);
+        let plan = plan_handoff(&history, 100_000);
+        assert!(!plan.needs_summary, "nothing to cut, nothing to summarise");
+        assert_eq!(plan.tail_start, 0, "the tail starts at the first message");
     }
 
     /// The instruction handed to the summariser must not promise that the
