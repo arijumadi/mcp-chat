@@ -723,8 +723,9 @@ where
                 replayed.finish();
                 let mut held = None;
                 let summary = replayed.summary();
+                let has_messages = replayed.messages() > 0;
                 let transcript: Vec<ReplayMessage> = replayed.transcript.into();
-                if replayed.messages() > 0 || !transcript.is_empty() {
+                if has_messages || !transcript.is_empty() {
                     // A load is the only case where Jarvis has no copy.
                     if importing {
                         held = Some((transcript.clone(), replayed.truncated));
