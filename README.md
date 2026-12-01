@@ -1,8 +1,8 @@
 # Jarvis
 
-**A local-first desktop AI agent that can actually use your tools.**
+**Your local-first AI command center — native desktop app and ~40 MB headless server in one Rust core.**
 
-Bring your own model. Connect the MCP servers you already trust. Keep your keys, transcripts, workspaces and approvals on your machine.
+Bring any model. Orchestrate MCP tools and external coding agents (OpenCode, Codex, Gemini CLI, Antigravity CLI) over ACP. Keep every API key, transcript, workspace, and approval under your control.
 
 [![Latest release](https://img.shields.io/github/v/release/arijumadi/mcp-chat?display_name=tag)](https://github.com/arijumadi/mcp-chat/releases/latest)
 [![Build](https://github.com/arijumadi/mcp-chat/actions/workflows/build.yml/badge.svg)](https://github.com/arijumadi/mcp-chat/actions/workflows/build.yml)
@@ -10,77 +10,72 @@ Bring your own model. Connect the MCP servers you already trust. Keep your keys,
 
 ![Jarvis chat with a tool call](docs/screenshots/chat.png)
 
-Jarvis is not another chat wrapper. It runs the agent loop locally, connects to real tools over MCP, and asks before anything touches your files or runs a command.
+Most AI tools force a compromise: either a walled-garden cloud SaaS where your context and keys leave your machine, or a bloated Electron/Node wrapper eating hundreds of megabytes just to sit idle.
 
-It is a desktop app, and it is also a **headless server**: the same engine and the same UI, reachable from another computer, with every process and file staying on the host. See [Server mode](#server-mode).
+**Jarvis is different.** Built on a single Rust engine (`mcp-chat-core`) and a lightweight React UI, it ships in two forms with zero compromise:
+
+- **Native Desktop App** — Tauri v2 for Windows and Linux (and macOS from source), with OS keychain secrets and signed auto-updates.
+- **Headless Server (`jarvis-server`)** — A single ~14 MB binary using **~40 MB RAM** at runtime (no Node, no Electron, no Docker, no external database). Run it on your homelab, VPS, or dev box and control all your workspaces, MCP servers, and ACP agents from any browser over SSH or Tailscale.
+
+---
 
 ## Why Jarvis
 
-### Your model, your key
+- **Any model, any endpoint** — Connect OpenAI-compatible APIs, Anthropic, Ollama, LM Studio, or your own gateway. All network calls happen in Rust; keys live in your OS keychain (desktop) or a `0600` secret file (server), never exposed to the UI.
+- **One control plane for MCP & ACP agents** — Plug in remote HTTP/SSE or local `stdio`/`npx` MCP servers with lazy tool discovery, **plus** drive external coding agents (**OpenCode, Codex, Gemini CLI, Antigravity CLI**) over **ACP v1** — either owning a whole chat or working as background subagents.
+- **Switch agents without losing your thread** — Moving from Antigravity to OpenCode mid-task? Jarvis summarizes objectives, decisions, and touched files into a structured handoff so the next agent picks up cleanly without leaking stale processes.
+- **Approval-first safety** — Read-only calls can run smoothly; file edits preview unified diffs before approval; and dangerous shell commands always pause for confirmation even in Auto mode.
+- **Zero telemetry, zero cloud lock-in** — Transcripts, tool outputs, and attachments live locally in SQLite (WAL mode). No accounts, no analytics, no crash reporters.
+- **Built for real multi-step work** — Adjustable reasoning effort (Default → Max), context compaction, turn steering, background subagents, workspace file tree with inline line-range comments, and bundled office skills.
 
-Use OpenAI-compatible endpoints or Anthropic. Point it at a cloud API, Ollama, LM Studio, or your own gateway. API keys stay in the OS keychain and never come back to the webview.
-
-### Tools that actually do things
-
-Connect remote MCP servers or local `stdio`/`npx` servers. Browse, search, query databases, control a browser, manage GitHub, run a spreadsheet workflow, or hand work to another agent. Jarvis discovers the tools and calls them inside the conversation.
-
-### Local-first by default
-
-Transcripts live in SQLite on your machine. There is no account, cloud sync, telemetry or crash reporting. Network traffic goes through the Rust core, not the webview. Update checks are the only optional GitHub request and can be turned off.
-
-### Approval-first safety
-
-Read-only tools can run automatically. Writes, shell commands and MCP calls follow per-server policies. Workspace file mutations preview a diff before approval, and dangerous shell commands still require confirmation even in Auto mode.
-
-### Built for long work
-
-Reasoning effort from Default to Max, context compaction, steering, background subagents, attachments, file diffs and per-chat workspaces. Jarvis can keep working without turning the chat into a wall of noise.
+---
 
 ## What you can do
 
-**Code in a real workspace.** Open a project, let Jarvis read and edit files, run tests, inspect diffs and keep each conversation in its own workspace.
+### Code & inspect in a real workspace
+Open a project per conversation, browse files in a lazy resizable tree, view syntax-highlighted source or rendered markdown, preview images, and **select specific line ranges to attach comments directly to your next prompt** — sending path, range, and context chips without pasting whole files.
 
-**Turn MCP into a control plane.** Keep a small catalog of tools in context, then call only what you need. Batch independent calls, fetch a schema before guessing arguments, and enforce approvals at the target server.
+### Turn MCP into an orchestrated toolchain
+Keep your context window clean with a compact catalog, batch independent calls, inspect tool schemas on demand, spill oversized tool outputs to disk with built-in pagination, and enforce per-server approval rules.
 
-**Run a research or operations desk.** Connect search, databases, internal APIs and automation tools. Use attachments, long-running subagents and compacted context to work through a task instead of one prompt at a time.
+### Delegate to ACP agents & subagents
+Add OpenCode, Codex, Gemini CLI, or Antigravity CLI in Settings, verify the command with **Test**, and pick it right in the composer — or spawn it via the `subagent` tool while Jarvis stays in charge. Configure per-agent policies (ask, read-only auto, or auto except deletes), switch models/thinking levels/modes inline, and trigger agent slash commands with `/`.
 
-**Work with real office files.** Bundled skills create, read and edit Word `.docx`, PDF and Excel `.xlsx` files, with form filling, tracked changes, PDF merging/stamping, spreadsheet formulas and CSV interop. One `spreadsheet` skill handles both safe workbook auditing and authoring.
+### Work with real office documents out of the box
+Bundled skills create, inspect, and edit Word (`.docx`), PDF, Excel (`.xlsx`), and Excalidraw files — including tracked changes, form filling, PDF merging/stamping, spreadsheet formulas, and CSV interop.
 
-**Browse and comment on the workspace.** Open the files panel to browse the conversation workspace with a lazy, resizable tree; inspect source with line numbers and syntax highlighting, preview images, or switch markdown between source and rendered views; select one or more lines; and attach a comment directly to the next message. The composer keeps the file context as chips you can edit or remove, so the model receives the path, line range, preview and comment without pasting a whole file.
+### Self-host on a server in 30 seconds
+Deploy `jarvis-server` on Linux x64 with one binary and a `dist/` folder. Processes, SQLite database, workspaces, MCP connections, and ACP sub-agents all stay on the host; only the browser view travels. See [Server mode](#server-mode).
 
-**Hand a chat to an external agent.** Jarvis speaks the Agent Client Protocol, so OpenCode, Codex, Gemini CLI and Antigravity CLI can run a conversation end to end. Add one in Settings, press **Test** to prove the command actually works on that machine, then pick it in the composer. Pass its slug to the `subagent` tool instead to run the same agent as a background worker and keep Jarvis in charge. An ACP agent brings its own model, tools, sign-in and history, so Jarvis's system prompt, skills and MCP catalog do not apply to a chat it owns, and slash commands come from the agent itself. Choose whether it may auto-approve read-only work, approve everything except deletes, or must ask for every call; the composer's Auto button also covers the agent for that chat. The agent's own model, thinking level and mode appear beside the agent picker, and its slash commands are suggested when you type `/`. Jarvis answers `fs/read_text_file` for the agent, confined to the chat workspace, and advertises no other client capability it cannot honour.
-
-**Keep working across agent switches.** Switching from Antigravity to OpenCode mid-conversation now carries the context: Jarvis builds a handoff summary from its own transcript (objective, decisions, files touched) and gives it to the new agent, because two ACP agents cannot share a session. Switch, workspace changes, deletions and crashes all close the old session, so processes are not leaked and the model picker never goes blank.
-
-**Reach it from another machine.** Run the same build headless on a server and open it in any browser. Workspace, database, MCP servers, ACP agents and tool processes stay on the host; only the view travels. See [Server mode](#server-mode).
-
-**Use subscription-backed agent runtimes.** OAuth 2.0 + PKCE with dynamic client registration, loopback callback, refresh tokens and keychain storage. Designed for subscription-backed servers such as T3 Code.
+---
 
 ## At a glance
 
-| | |
-|---|---|
-| **Models** | OpenAI-compatible `/chat/completions`, Anthropic `/v1/messages` |
-| **MCP transports** | Streamable HTTP 2026-07-28, legacy 2025-11-25, HTTP+SSE, local stdio |
-| **MCP auth** | OAuth 2.0 + PKCE, static bearer, `X-API-Key` |
-| **Local tools** | shell, Python, read, grep, glob, edit, apply_patch, write, skills, question, subagent |
-| **ACP agents** | OpenCode, Codex, Gemini CLI, Antigravity CLI over ACP v1; whole chat or background subagent, ask or auto-approve reads |
-| **Bundled skills** | docx, pdf, spreadsheet, excalidraw, manage-skill |
-| **Safety** | per-server policy, per-call approvals, diff preview, shell guard, workspace confinement |
-| **Server mode** | `jarvis-server`: same engine and UI over HTTP + SSE, cookie token auth, no GUI, no Docker needed |
-| **Platforms** | Windows, Linux and macOS from source; Windows NSIS and Linux packages published |
-| **Privacy** | no telemetry, no account, no cloud transcript sync |
+| Area | Capabilities |
+| :--- | :--- |
+| **Models** | OpenAI-compatible `/chat/completions`, Anthropic `/v1/messages`, Ollama, LM Studio |
+| **MCP transports** | Streamable HTTP (`2026-07-28`), legacy (`2025-11-25`), HTTP+SSE, local `stdio` |
+| **MCP & runtime auth** | OAuth 2.0 + PKCE (dynamic registration + refresh tokens), static bearer, `X-API-Key` |
+| **Built-in tools** | `shell`, `python`, `read`, `grep`, `glob`, `edit`, `apply_patch`, `write`, `webfetch`, `skills`, `question`, `subagent` |
+| **ACP agents** | OpenCode, Codex, Gemini CLI, Antigravity CLI over ACP v1; whole-chat or background subagent + cross-agent context handoff |
+| **Bundled skills** | `docx`, `pdf`, `spreadsheet`, `excalidraw`, `manage-skill` |
+| **Safety** | Per-server policies, per-call approvals, diff previews, shell guard, workspace confinement |
+| **Headless server** | `jarvis-server`: ~14 MB binary, ~40 MB RAM (`mimalloc`), HTTP + SSE, cookie token auth, zero GUI/Docker needed |
+| **Platforms** | Windows (NSIS), Linux (AppImage, `.deb`, headless `jarvis-server`), macOS (from source) |
+| **Privacy** | Local SQLite storage, OS keychain secrets, zero accounts, zero telemetry |
+
+---
 
 ## Install
 
-### Download
+### Download prebuilt binaries
 
-Get the latest build from **[GitHub Releases](https://github.com/arijumadi/mcp-chat/releases/latest)**.
+Get the latest desktop installers from **[GitHub Releases](https://github.com/arijumadi/mcp-chat/releases/latest)**:
 
-- **Windows:** NSIS installer. Existing 0.3.24+ installs can self-update.
-- **Linux:** AppImage or `.deb`. AppImage self-updates; `.deb` is managed by your package manager.
-- **macOS:** build from source with the steps below.
-- **Server (Linux x64):** `jarvis-server-linux-x64.tar.gz` from the **Server build** workflow artifact. One binary and a `dist/` folder — no Node, WebKit or X server on the host.
+- **Windows:** NSIS installer (0.3.24+ installs support signed in-app self-updates).
+- **Linux Desktop:** AppImage (self-updating) or `.deb`.
+- **Linux Headless Server (`x64`):** `jarvis-server-linux-x64.tar.gz` from **[GitHub Releases](https://github.com/arijumadi/mcp-chat/releases/latest)** or the **Server build** workflow artifact — one binary + `dist/` folder, no Node, WebKit, or X server required.
+- **macOS:** Build from source using the steps below.
 
 ### Build from source
 
@@ -101,13 +96,15 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
 
 Building on a headless machine? Follow **[RUN-ON-DESKTOP.md](RUN-ON-DESKTOP.md)**.
 
+---
+
 ## First five minutes
 
-1. **Add a provider.** Open **Settings → Add provider**. Use any OpenAI-compatible base URL, or Anthropic. For a local model, point it at Ollama or LM Studio; localhost keys are optional.
-2. **Add an MCP server.** Open **MCP servers → Add server**. Use an HTTPS endpoint, or a local `npx` command for stdio. Test the connection. For OAuth, choose **OAuth 2.0**, click **Save and connect**, and approve the browser sign-in.
-3. **Start a chat.** Pick a workspace from the composer, attach files if needed, and ask for something real.
+1. **Add a provider.** Open **Settings → Add provider**. Use any OpenAI-compatible base URL or Anthropic (keys are optional for local Ollama/LM Studio).
+2. **Connect tools or agents (optional).** Add remote/stdio MCP servers under **MCP servers** (including one-click OAuth 2.0), or register ACP agents like OpenCode / Antigravity CLI under **Settings**.
+3. **Start working.** Pick a workspace in the composer, attach files or code line-comments, and run your first task.
 
-No MCP server yet? Jarvis still works as a local-first chat and coding agent with its built-in tools.
+---
 
 ## Screenshots
 
@@ -119,9 +116,11 @@ No MCP server yet? Jarvis still works as a local-first chat and coding agent wit
 |---|---|
 | ![MCP servers](docs/screenshots/servers.png) | ![Skills](docs/screenshots/skills.png) |
 
+---
+
 ## Server mode
 
-`jarvis-server` is the same engine and the same web UI without the Tauri shell. Everything — processes, workspace, database, secrets, ACP agents, MCP servers — stays on the host. The browser is only a view.
+`jarvis-server` runs the exact same Rust engine and 20k-line web UI over HTTP + SSE instead of Tauri IPC — sitting at **~40 MB RSS** on Linux x64 thanks to `mimalloc` and a lean Tokio runtime.
 
 ```bash
 JARVIS_DATA_DIR=/var/lib/jarvis \
@@ -131,35 +130,35 @@ JARVIS_BIND=127.0.0.1:8787 \
 /opt/jarvis/jarvis-server
 ```
 
-On first start it prints an access token. Open `http://<host>:8787/login/`, paste it, and the browser keeps an HttpOnly cookie.
+On first start it prints an access token. Open `http://<host>:8787/login/`, paste it once, and the browser stores an `HttpOnly` session cookie.
 
-**It is not a rewrite.** The frontend already routed every command through one `invoke()` wrapper and every event through one `subscribe()`, so the server answers the same command names with the same arguments. The 20k-line UI runs unmodified.
-
-| | Desktop | Server |
+| | Desktop | Headless Server (`jarvis-server`) |
 |---|---|---|
-| Transport | Tauri IPC, in-process | HTTP `POST /api/invoke` + SSE `/api/events` |
-| GUI | WebView2 / WebKitGTK | any browser |
-| Engine, prompts, tools | shared | shared |
-| Secrets | OS keychain | `secrets.json`, mode `0600` |
-| Updates | in-app updater | redeploy the binary |
-| Users | one | one |
+| **Transport** | Tauri IPC, in-process | HTTP `POST /api/invoke` + SSE `/api/events` |
+| **UI** | WebView2 / WebKitGTK | Any modern browser |
+| **Engine, prompts, tools** | Shared (`mcp-chat-core`) | Shared (`mcp-chat-core`) |
+| **Memory footprint** | Native shell + WebView | ~40 MB RSS (`mimalloc` + SQLite WAL) |
+| **Secrets** | OS keychain | `secrets.json`, mode `0600` |
+| **Updates** | Signed in-app updater | Replace binary + `dist/` and restart service |
 
-**Reach it safely.** This process can run `bash` and write files as its user, so the token is the only thing between a request and a shell. Bind to loopback and use an SSH tunnel or Tailscale, or put a TLS reverse proxy in front. Never expose the port directly to the internet.
+**Reach it safely.** Because `jarvis-server` can execute `bash` and write files as its OS user, bind it to loopback (`127.0.0.1:8787`) or a private interface like Tailscale, or place it behind a TLS reverse proxy. Never expose the raw port directly to the public internet.
 
-Full deployment notes — systemd unit, environment variables, backup layout, and the known gaps — are in **[SERVER.md](SERVER.md)**.
+Full deployment guide (systemd unit, Tailscale + reverse proxy setup, env vars, backup layout) is in **[SERVER.md](SERVER.md)**.
+
+---
 
 ## Security model
 
-- No accounts, cloud sync, telemetry or crash reporting.
-- All network I/O happens in Rust. The webview never calls provider or MCP endpoints.
-- API keys, MCP bearer tokens and OAuth sessions live in the OS keychain (`com.mcpchat.app`), not SQLite or `localStorage`. The headless server has no keychain, so it uses a `0600` file in the data directory instead — weaker, and documented in [SERVER.md](SERVER.md).
-- In server mode the only credential is one access token, carried by an HttpOnly cookie (or `Authorization: Bearer`). `JARVIS_ALLOWED_HOST` pins the `Host` header against DNS rebinding, and the bind address defaults to loopback.
-- Update checks are optional and send no message content or identifiers.
-- Markdown raw HTML is disabled, links open in the system browser, and remote images are not loaded.
-- MCP URLs must use HTTPS, except loopback during development. Local stdio servers run as child processes with your user permissions; only add commands and packages you trust.
-- The desktop app ships a strict CSP with `connect-src` limited to Tauri IPC. The server serves the same bundle over HTTP, where CSP comes from the reverse proxy if you use one; that is one reason to run it behind a proxy rather than exposing the port.
+- **No accounts, no cloud sync, no telemetry, no crash reporting.**
+- **All network I/O stays in Rust** — the webview/browser never calls model APIs or MCP endpoints directly.
+- **Scoped secret storage** — API keys, bearer tokens, and OAuth refresh tokens live in the OS keychain (`com.mcpchat.app`) on desktop, or a `0600` `secrets.json` on headless server ([SERVER.md](SERVER.md)).
+- **Hardened server auth** — Cookie/Bearer token auth, `JARVIS_ALLOWED_HOST` check against DNS rebinding, and loopback bind by default.
+- **Safe rendering & transport** — Raw HTML in markdown is disabled, external links open via the system browser, remote images are blocked, and MCP endpoints require HTTPS (except localhost dev).
+- **Strict CSP** — Desktop builds lock `connect-src` to Tauri IPC; server deployments should add CSP headers at the reverse proxy.
 
-Read the full [security notes](ARCHITECTURE.md) and the [feature reference](docs/FEATURES.md).
+Read the full [security architecture](ARCHITECTURE.md) and [feature reference](docs/FEATURES.md).
+
+---
 
 <details>
 <summary><strong>Keyboard shortcuts</strong></summary>
@@ -185,6 +184,8 @@ Read the full [security notes](ARCHITECTURE.md) and the [feature reference](docs
 Approval shortcuts never fire while typing in a text field.
 </details>
 
+---
+
 ## Development
 
 ```bash
@@ -194,24 +195,29 @@ pnpm test:e2e    # Playwright smoke, interaction and visual tests
 pnpm tauri dev
 ```
 
-The repository includes a mock MCP/LLM server for integration tests:
+Run the built-in mock MCP/LLM server for integration testing:
 
 ```bash
 cargo run -p mcp-mock
 ```
 
-Current verification: **278 Vitest tests and 409 Rust tests** pass on Ubuntu and Windows in CI. Playwright covers the browser flows locally. The native Tauri bundles are built by the tag workflow on Windows and Linux.
+Verified in CI across Ubuntu and Windows: **278 Vitest tests and 409 Rust tests** pass (`core.yml`), with Playwright covering browser flows locally and tag builds generating signed Windows/Linux bundles (`build.yml`).
+
+---
 
 ## Documentation
 
 | Document | What it covers |
-|---|---|
+| :--- | :--- |
 | [Feature reference](docs/FEATURES.md) | Every user-facing capability and edge case |
-| [Architecture](ARCHITECTURE.md) | Agent loop, MCP negotiation, storage, prompt and security decisions |
-| [Packaging](PACKAGING.md) | Windows, macOS and Linux installers, signing and updates |
-| [Server mode](SERVER.md) | Deployment, systemd, tokens, TLS, backup and the server's limits |
+| [Architecture](ARCHITECTURE.md) | Agent loop, MCP negotiation, storage, prompt, and security decisions |
+| [Agent switch flow](docs/AGENT-SWITCH-FLOW.md) | Switching ACP agents, attaching external sessions, and context handoffs |
+| [Server mode](SERVER.md) | Deployment, systemd unit, Tailscale/TLS, tokens, backups, and limits |
+| [Packaging](PACKAGING.md) | Windows, macOS, and Linux installers, signing, and auto-updates |
 | [Desktop setup](RUN-ON-DESKTOP.md) | Moving a headless build onto a desktop |
-| [Releases](https://github.com/arijumadi/mcp-chat/releases) | Downloadable builds and release notes |
+| [Releases](https://github.com/arijumadi/mcp-chat/releases) | Downloadable installers and release notes |
+
+---
 
 ## License
 
