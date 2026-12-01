@@ -113,6 +113,7 @@ export interface AppStore {
   installUpdate: () => Promise<void>;
   openConversation: (id: string) => Promise<void>;
   newChat: (seed?: string) => Promise<void>;
+  ensureConversation: () => Promise<string | null>;
   sendMessage: (text: string) => Promise<void>;
   steerMessage: (text: string) => Promise<void>;
   addContext: (context: MessageContext) => void;
@@ -172,6 +173,7 @@ let stopRequestedFor: string | null = null;
 
 let unsubscribe: (() => void) | null = null;
 let initializing = false;
+let ensuringConversation: Promise<string | null> | null = null;
 
 function discardStaged(attachments: Attachment[]): void {
   if (attachments.length === 0) return;
@@ -539,16 +541,51 @@ export const useApp = create<AppStore>()((set, get) => ({
     }
   },
 
+  async ensureConversation() {
+    const existing = get().activeId;
+    if (existing) return existing;
+    if (ensuringConversation) return ensuringConversation;
+    ensuringConversation = (async () => {
+      try {
+        const conversation = await call<Conversation>("create_conversation", {
+          input: {
+            workspaceRoot: null,
+          },
+        });
+        set((state) => ({
+          conversations: [conversation, ...state.conversations],
+          activeId: conversation.id,
+          messages: [],
+          messageHasMore: false,
+          loadingOlder: false,
+          view: "chat",
+          status: "idle",
+          usage: null,
+          step: null,
+          limitReached: false,
+        }));
+        return conversation.id;
+      } catch (error) {
+        get().toast(String(error), "error");
+        return null;
+      } finally {
+        ensuringConversation = null;
+      }
+    })();
+    return ensuringConversation;
+  },
+
   async sendMessage(text) {
-    const conversationId = get().activeId;
     const attachments = get().pendingAttachments;
     const contexts = get().contexts;
-    if (!conversationId || (!text.trim() && attachments.length === 0 && contexts.length === 0)) return;
+    if (!text.trim() && attachments.length === 0 && contexts.length === 0) return;
     if (get().providers.length === 0) {
       get().toast("Add a provider in Settings before sending a message.", "error");
       set({ view: "settings" });
       return;
     }
+    const conversationId = get().activeId ?? (await get().ensureConversation());
+    if (!conversationId) return;
     // The user is in front of the app right now, so a system permission prompt
     // would be seen. Asking later, from a background event, would not be.
     void primeNotifications(notificationsEnabled(get().settings));
@@ -999,7 +1036,7 @@ export const useApp = create<AppStore>()((set, get) => ({
   },
 
   async setAutoApprove(enabled) {
-    const conversationId = get().activeId;
+    const conversationId = get().activeId ?? (await get().ensureConversation());
     if (!conversationId) return;
     try {
       const next = await call<boolean>("set_auto_approve", {
@@ -1035,7 +1072,7 @@ export const useApp = create<AppStore>()((set, get) => ({
   },
 
   async setModel(providerId, model) {
-    const conversationId = get().activeId;
+    const conversationId = get().activeId ?? (await get().ensureConversation());
     if (!conversationId) return;
     try {
       await call("set_conversation_model", { conversationId, providerId, model });

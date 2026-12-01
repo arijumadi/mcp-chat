@@ -1,4 +1,4 @@
-import { memo, useId, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, ChevronDown, Loader2 } from "lucide-react";
 import type { MessageWithParts, Part } from "@/lib/types";
 import { parsePayload, partText } from "@/app/store";
@@ -30,11 +30,10 @@ export const AssistantTurn = memo(
     messages: MessageWithParts[];
     canRetry: boolean;
   }) {
-  // Activity rows are visible by default. The header only hides a long list.
-  const [open, setOpen] = useState(true);
+  // Completed turns collapse to 1 summary line unless an error occurred.
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const listId = useId();
   const last = messages[messages.length - 1];
-  if (!last) return null;
 
   const flattened: Flattened[] = messages.flatMap((message) =>
     message.parts.map((part) => ({ part, message, index: 0 })),
@@ -118,6 +117,19 @@ export const AssistantTurn = memo(
       );
     });
 
+  const prevRunning = useRef(running);
+  useEffect(() => {
+    if (prevRunning.current && !running) {
+      setManualOpen(hasError);
+    } else if (!prevRunning.current && running) {
+      setManualOpen(null);
+    }
+    prevRunning.current = running;
+  }, [running, hasError]);
+
+  const open = manualOpen ?? (running || hasError);
+  if (!last) return null;
+
   const summary =
     toolCount > 0
       ? `Used ${toolCount} tool${toolCount === 1 ? "" : "s"}${
@@ -137,10 +149,10 @@ export const AssistantTurn = memo(
     <div className="animate-in py-(--turn-py)">
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setManualOpen(!open)}
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        className="focus-ring mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-(--row-py) text-left transition-colors hover:bg-[var(--panel-2)]"
+        className="focus-ring mb-0.5 flex w-full items-center gap-2 rounded-lg px-2 py-(--row-py) text-left transition-colors hover:bg-[var(--panel-2)]"
         style={{ color: "var(--muted)", fontSize: "var(--chat-fs)" }}
       >
         <span className="font-medium">{summary}</span>
@@ -188,7 +200,11 @@ export const AssistantTurn = memo(
       </button>
 
       {open ? (
-        <div id={listId} className="mb-2">
+        <div
+          id={listId}
+          className="mt-0.5 mb-2 ml-2 border-l pl-2.5"
+          style={{ borderColor: "var(--border)" }}
+        >
           {work.map((item) =>
             item.part.kind === "reasoning" ? (
               <ThoughtRow

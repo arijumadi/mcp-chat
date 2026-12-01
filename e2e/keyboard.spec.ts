@@ -163,6 +163,11 @@ test.describe("approvals", () => {
     await dialog.focus();
     await page.keyboard.press(`${MOD}+Enter`);
     await expect(dialog).toHaveCount(0);
+    const summary = page.getByRole("button", { name: /Used 1 tool/ });
+    await expect(summary).toBeVisible();
+    if ((await summary.getAttribute("aria-expanded")) === "false") {
+      await summary.click();
+    }
     const row = page.getByRole("button", { name: /Bash/ });
     await expect(row).toContainText("exit 0");
   });

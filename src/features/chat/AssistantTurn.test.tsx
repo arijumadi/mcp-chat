@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe("AssistantTurn", () => {
-  it("shows a compact row for every thought and tool by default, plus the final answer", () => {
+  it("collapses completed activity to one summary row by default and expands on click", () => {
     const messages = [
       assistant("m1", [
         part("p1", "reasoning", { text: "think one" }),
@@ -66,17 +66,19 @@ describe("AssistantTurn", () => {
 
     render(<AssistantTurn messages={messages} canRetry={false} />);
 
-    // The summary is only a thin header. The rows are visible without clicking.
-    expect(screen.getByRole("button", { name: /Used 2 tools/ })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    // Completed turns collapse to one summary header while keeping the final answer visible.
+    const summary = screen.getByRole("button", { name: /Used 2 tools/ });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /echo/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Final answer is here.")).toBeInTheDocument();
+
+    fireEvent.click(summary);
+    expect(summary).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: /echo/ })).toHaveTextContent("text=hi");
     expect(screen.getByRole("button", { name: /add/ })).toHaveTextContent("a=1 b=2");
     expect(screen.getAllByRole("button", { name: /Thought/ })).toHaveLength(2);
-    expect(screen.getByText("Final answer is here.")).toBeInTheDocument();
 
-    // Every row starts collapsed: no thought text, arguments or results.
+    // Every row inside still starts collapsed: no thought text, arguments or results.
     expect(screen.queryByText("think one")).not.toBeInTheDocument();
     expect(screen.queryByText("think two")).not.toBeInTheDocument();
     expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
@@ -101,6 +103,7 @@ describe("AssistantTurn", () => {
         canRetry={false}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: /Used 1 tool/ }));
     fireEvent.click(screen.getByRole("button", { name: /Thought/ }));
     expect(screen.getByText("think one")).toBeInTheDocument();
     expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
@@ -129,12 +132,15 @@ describe("AssistantTurn", () => {
       />,
     );
     const header = screen.getByRole("button", { name: /Used 1 tool/ });
-    fireEvent.click(header);
     expect(header).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /echo/ })).not.toBeInTheDocument();
     expect(screen.getByText("Done.")).toBeInTheDocument();
     fireEvent.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: /echo/ })).toBeInTheDocument();
+    fireEvent.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /echo/ })).not.toBeInTheDocument();
   });
 
   it("shows an edit row with change counts and opens its diff in one click", () => {
@@ -155,6 +161,7 @@ describe("AssistantTurn", () => {
         canRetry={false}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: /Used 1 tool/ }));
     const row = screen.getByRole("button", { name: /Edit/ });
     expect(row).toHaveTextContent("src/app.ts");
     expect(row).toHaveTextContent("+1 \u22121");
@@ -194,9 +201,52 @@ describe("AssistantTurn", () => {
         canRetry={false}
       />,
     );
-    expect(
-      screen.getByRole("button", { name: /Used 2 tools · 1 failed · 1.5s/ }),
-    ).toBeInTheDocument();
+    const summary = screen.getByRole("button", {
+      name: /Used 2 tools · 1 failed · 1.5s/,
+    });
+    expect(summary).toBeInTheDocument();
+    // Errors stay open so the failure is immediately visible.
+    expect(summary).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("stays open while running and auto-collapses when the turn finishes cleanly", () => {
+    const running = [
+      assistant(
+        "m1",
+        [
+          part("p1", "tool_call", {
+            callId: "call1",
+            name: "echo",
+            server: "Mock",
+            args: { text: "hi" },
+            state: "running",
+          }),
+        ],
+        "streaming",
+      ),
+    ];
+    const completed = [
+      assistant("m1", [
+        part("p1", "tool_call", {
+          callId: "call1",
+          name: "echo",
+          server: "Mock",
+          args: { text: "hi" },
+          state: "completed",
+        }),
+        part("p2", "text", { text: "Done." }),
+      ]),
+    ];
+
+    const { rerender } = render(<AssistantTurn messages={running} canRetry={false} />);
+    const header = screen.getByRole("button", { name: /Used 1 tool/ });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Mock\/echo/ })).toBeInTheDocument();
+
+    rerender(<AssistantTurn messages={completed} canRetry={false} />);
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Mock\/echo/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Done.")).toBeInTheDocument();
   });
 
   it("names the tool that is currently running", () => {
@@ -235,9 +285,9 @@ describe("AssistantTurn", () => {
         canRetry={false}
       />,
     );
-    expect(
-      screen.getByRole("button", { name: /2 thoughts/ }),
-    ).toBeInTheDocument();
+    const header = screen.getByRole("button", { name: /2 thoughts/ });
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(header);
     expect(screen.getAllByRole("button", { name: /^Thought/ })).toHaveLength(2);
     expect(screen.queryByText("think one")).not.toBeInTheDocument();
     expect(screen.queryByText(/Used .* tools/)).not.toBeInTheDocument();
@@ -274,6 +324,7 @@ describe("AssistantTurn", () => {
 
     // A finished message opens at the top.
     render(turn("completed"));
+    fireEvent.click(screen.getByRole("button", { name: /1 thought/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Thought/ }));
     expect(screen.getByRole("region", { name: "Thought text" }).scrollTop).toBe(0);
   });

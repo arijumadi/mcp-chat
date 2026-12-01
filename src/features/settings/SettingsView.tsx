@@ -1,23 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Bell,
   Check,
   ChevronDown,
+  Cpu,
   Database,
   Download,
   ExternalLink,
   FileJson,
   FileText,
   KeyRound,
+  Keyboard,
   List,
   Loader2,
   Monitor,
   Moon,
+  Palette,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Trash2,
 } from "lucide-react";
@@ -33,6 +38,14 @@ import { AppearanceSettings, ShortcutList } from "./AppearanceSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { AcpAgentsSettings } from "./AcpAgentsSettings";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/defaults";
+
+type SettingsTab =
+  | "models"
+  | "appearance"
+  | "chat"
+  | "notifications"
+  | "shortcuts"
+  | "data";
 
 export function SettingsView() {
   const appInfo = useApp((state) => state.appInfo);
@@ -76,6 +89,7 @@ export function SettingsView() {
   const [savingContext, setSavingContext] = useState(false);
   const [savingUpdateSetting, setSavingUpdateSetting] = useState(false);
   const [savingAutoInstall, setSavingAutoInstall] = useState(false);
+  const [tab, setTab] = useState<SettingsTab>("models");
   const [exportId, setExportId] = useState(activeId ?? conversations[0]?.id ?? "");
   const compactionKeepSetting = settings["compaction.keep_tokens"];
   const compactionBufferSetting = settings["compaction.buffer"];
@@ -238,8 +252,8 @@ export function SettingsView() {
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <header
-        className="flex h-14 shrink-0 items-center gap-2 border-b px-3"
-        style={{ borderColor: "var(--border)" }}
+        className="flex h-12 shrink-0 items-center gap-2 border-b px-3"
+        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
       >
         <button
           onClick={() => setView("chat")}
@@ -248,18 +262,30 @@ export function SettingsView() {
         >
           <ArrowLeft size={16} />
         </button>
-        <div className="ml-1">
-          <div className="text-[14px] font-medium">Settings</div>
-          <div className="text-[10.5px]" style={{ color: "var(--faint)" }}>
+        <div className="ml-1 flex items-baseline gap-2.5">
+          <div className="text-[13.5px] font-medium">Settings</div>
+          <div className="hidden text-[11px] sm:block" style={{ color: "var(--faint)" }}>
             providers, skills, appearance and local data
           </div>
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[820px] px-6 py-7">
-          <SettingsNav />
-          <Section
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto w-full max-w-[920px] px-5 py-6 md:grid md:grid-cols-[204px_minmax(0,1fr)] md:gap-8 md:px-6 md:py-7">
+          <SettingsNav
+            tab={tab}
+            onChange={setTab}
+            updateAvailable={updateInfo?.available === true}
+          />
+          <div
+            role="tabpanel"
+            id={`settings-panel-${tab}`}
+            aria-labelledby={`settings-tab-${tab}`}
+            className="min-w-0 max-w-[660px]"
+          >
+            {tab === "models" ? (
+              <>
+                <Section
             id="providers"
             title="Providers"
             description="Models are called from Rust. API keys stay in the OS keychain and are never exposed to the webview."
@@ -386,9 +412,12 @@ export function SettingsView() {
           >
             <AcpAgentsSettings />
           </Section>
+              </>
+            ) : null}
 
-          <Section
-            id="appearance"
+            {tab === "appearance" ? (
+              <Section
+                id="appearance"
             title="Appearance"
             description="Theme, density, text size and chat width. The interface follows the system theme by default."
           >
@@ -417,25 +446,32 @@ export function SettingsView() {
             </div>
             <AppearanceSettings />
           </Section>
+            ) : null}
 
-          <Section
-            id="notifications"
+            {tab === "notifications" ? (
+              <Section
+                id="notifications"
             title="Notifications"
             description="Know when a long task needs you, without watching the window."
           >
             <NotificationSettings />
           </Section>
+            ) : null}
 
-          <Section
-            id="shortcuts"
+            {tab === "shortcuts" ? (
+              <Section
+                id="shortcuts"
             title="Keyboard shortcuts"
             description="Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to search every command."
           >
             <ShortcutList />
           </Section>
+            ) : null}
 
-          <Section
-            id="chat-defaults"
+            {tab === "chat" ? (
+              <>
+                <Section
+                  id="chat-defaults"
             title="Chat defaults"
             description="Applied to new conversations that do not set their own system prompt."
           >
@@ -532,9 +568,13 @@ export function SettingsView() {
               </Button>
             </div>
           </Section>
+              </>
+            ) : null}
 
-          <Section
-            id="export"
+            {tab === "data" ? (
+              <>
+                <Section
+                  id="export"
             title="Export conversation"
             description="Save a transcript as Markdown or JSON. Conversations can be selected independently of the open chat."
           >
@@ -763,6 +803,9 @@ export function SettingsView() {
               ) : null}
             </div>
           </Section>
+              </>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -986,44 +1029,66 @@ function ConversationSelect({
   );
 }
 
-function SettingsNav() {
-  const items = [
-    ["providers", "Providers"],
-    ["acp", "ACP agents"],
-    ["appearance", "Appearance"],
-    ["notifications", "Notifications"],
-    ["shortcuts", "Shortcuts"],
-    ["chat-defaults", "Chat defaults"],
-    ["skills", "Skills"],
-    ["context", "Context"],
-    ["export", "Export"],
-    ["data", "Data"],
-    ["about", "About"],
-  ] as const;
+function SettingsNav({
+  tab,
+  onChange,
+  updateAvailable,
+}: {
+  tab: SettingsTab;
+  onChange: (next: SettingsTab) => void;
+  updateAvailable: boolean;
+}) {
+  const items: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: React.ComponentType<{ size?: number; className?: string }>;
+    badge?: boolean;
+  }> = [
+    { id: "models", label: "Models & Providers", icon: Cpu },
+    { id: "appearance", label: "Appearance", icon: Palette },
+    { id: "chat", label: "Chat & Behavior", icon: SlidersHorizontal },
+    { id: "notifications", label: "Notifications", icon: Bell },
+    { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+    { id: "data", label: "Data & About", icon: Database, badge: updateAvailable },
+  ];
+
   return (
     <nav
-      className="sticky top-0 z-10 -mx-6 mb-5 flex gap-1 overflow-x-auto border-b px-6 py-2"
-      style={{ background: "var(--bg)", borderColor: "var(--border)" }}
-      aria-label="Settings sections"
+      className="mb-5 flex gap-1 overflow-x-auto pb-2 md:sticky md:top-6 md:mb-0 md:flex-col md:self-start md:overflow-visible md:pb-0"
+      aria-label="Settings categories"
+      role="tablist"
     >
-      {items.map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() =>
-            document.getElementById(id)?.scrollIntoView({
-              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                ? "auto"
-                : "smooth",
-              block: "start",
-            })
-          }
-          className="focus-ring shrink-0 rounded-md px-2 py-1 text-[11.5px] transition hover:bg-[var(--panel-2)]"
-          style={{ color: "var(--muted)" }}
-        >
-          {label}
-        </button>
-      ))}
+      {items.map((item) => {
+        const Icon = item.icon;
+        const active = tab === item.id;
+        return (
+          <button
+            key={item.id}
+            id={`settings-tab-${item.id}`}
+            role="tab"
+            type="button"
+            aria-selected={active}
+            aria-controls={`settings-panel-${item.id}`}
+            onClick={() => onChange(item.id)}
+            className={cn(
+              "focus-ring flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition",
+              active
+                ? "bg-[var(--panel-2)] font-medium text-[var(--fg)]"
+                : "text-[var(--muted)] hover:bg-[var(--panel-2)]/60 hover:text-[var(--fg)]",
+            )}
+          >
+            <Icon size={14} className="shrink-0" />
+            <span className="flex-1 whitespace-nowrap">{item.label}</span>
+            {item.badge ? (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ background: "var(--accent)" }}
+                aria-label="Update available"
+              />
+            ) : null}
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -1042,7 +1107,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section id={id} className="mb-8 scroll-mt-14">
+    <section id={id} className="mb-8 last:mb-0">
       <div className="mb-2.5 flex items-start justify-between gap-3">
         <div>
           <h2 className="text-[14px] font-semibold tracking-[-0.01em]">{title}</h2>

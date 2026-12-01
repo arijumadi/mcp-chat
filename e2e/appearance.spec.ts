@@ -4,16 +4,25 @@ async function openDemo(page: Page) {
   await page.goto("/?mock=1");
   await page.getByText("Welcome to Jarvis").first().click();
   await expect(page.getByText("What can you do with MCP tools?")).toBeVisible();
+  const summary = page.getByRole("button", { name: /^Used \d+ tool/ }).first();
+  if ((await summary.getAttribute("aria-expanded")) === "false") {
+    await summary.click();
+  }
 }
 
 async function openAppearance(page: Page) {
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Appearance" }).click();
   await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
 }
 
 async function backToDemo(page: Page) {
   await page.getByText("Welcome to Jarvis").first().click();
   await expect(page.getByText("What can you do with MCP tools?")).toBeVisible();
+  const summary = page.getByRole("button", { name: /^Used \d+ tool/ }).first();
+  if ((await summary.getAttribute("aria-expanded")) === "false") {
+    await summary.click();
+  }
 }
 
 /** Size of the first message-sized text, and the height of the first activity row. */
@@ -127,6 +136,7 @@ test.describe("minimum window width", () => {
 test("the shortcut list reflects the command registry", async ({ page }) => {
   await openDemo(page);
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Shortcuts" }).click();
   const list = page.getByRole("heading", { name: "Keyboard shortcuts" });
   await expect(list).toBeVisible();
   await expect(page.getByText("Compact conversation")).toBeVisible();

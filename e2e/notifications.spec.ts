@@ -100,6 +100,7 @@ test("nothing is sent when the setting is off", async ({ page }) => {
   await install(page);
   await openDemo(page);
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Notifications" }).click();
   await page.getByRole("checkbox", { name: /Notify me when I am away/ }).uncheck();
   await page.getByText("Welcome to Jarvis").first().click();
   const composer = page.getByRole("textbox", { name: "Message" });
@@ -139,6 +140,7 @@ test("the test button sends a notification", async ({ page }) => {
   await install(page);
   await openDemo(page);
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Notifications" }).click();
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await expect(page.getByText("Test notification sent.")).toBeVisible();
   expect(await shown(page)).toEqual([{ title: "Jarvis", body: "Notifications are on." }]);
@@ -148,6 +150,7 @@ test("the test button explains a blocked system permission", async ({ page }) =>
   await install(page, "denied");
   await openDemo(page);
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Notifications" }).click();
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await expect(page.getByText(/blocked/i)).toBeVisible();
   expect(await shown(page)).toHaveLength(0);

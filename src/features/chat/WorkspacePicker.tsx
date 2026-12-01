@@ -12,11 +12,12 @@ export function WorkspacePicker({
   conversation,
   disabled = false,
 }: {
-  conversation: Conversation;
+  conversation: Conversation | null;
   disabled?: boolean;
 }) {
   const appInfo = useApp((state) => state.appInfo);
   const settings = useApp((state) => state.settings);
+  const ensureConversation = useApp((state) => state.ensureConversation);
   const setWorkspace = useApp((state) => state.setConversationWorkspace);
   const toast = useApp((state) => state.toast);
   const [openPicker, setOpenPicker] = useState(false);
@@ -24,7 +25,7 @@ export function WorkspacePicker({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  const current = conversation.workspaceRoot ?? appInfo?.workspaceDir ?? "";
+  const current = conversation?.workspaceRoot ?? appInfo?.workspaceDir ?? "";
 
   const recent = useMemo(() => {
     try {
@@ -57,7 +58,9 @@ export function WorkspacePicker({
     setSaving(true);
     setError(null);
     try {
-      await setWorkspace(conversation.id, path);
+      const id = conversation?.id ?? (await ensureConversation());
+      if (!id) return;
+      await setWorkspace(id, path);
       setOpenPicker(false);
       toast("Workspace updated for this chat.", "info");
     } catch (error) {
@@ -103,15 +106,15 @@ export function WorkspacePicker({
         type="button"
         onClick={() => setOpenPicker((value) => !value)}
         disabled={disabled}
-        className="focus-ring flex max-w-[160px] items-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-[10px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
+        className="focus-ring flex h-7 max-w-[170px] items-center gap-1.5 rounded-lg border border-transparent px-2 text-[11px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
         style={{ color: "var(--muted)" }}
         title={current || "Choose workspace"}
       >
-        <Folder size={10} className="shrink-0" />
-        <span className="truncate" style={{ color: "var(--fg)" }}>
+        <Folder size={11} className="shrink-0" />
+        <span className="truncate font-medium" style={{ color: "var(--fg)" }}>
           {current ? baseName(current) : "Workspace"}
         </span>
-        <ChevronDown size={9} className="shrink-0" />
+        <ChevronDown size={10} className="shrink-0" />
       </button>
 
       {openPicker ? (

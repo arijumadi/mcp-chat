@@ -82,8 +82,8 @@ export function SkillsView() {
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <header
-        className="flex h-14 shrink-0 items-center gap-2 border-b px-3"
-        style={{ borderColor: "var(--border)" }}
+        className="flex h-12 shrink-0 items-center gap-2 border-b px-3"
+        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
       >
         <button
           onClick={() => setView("chat")}
@@ -92,14 +92,21 @@ export function SkillsView() {
         >
           <ArrowLeft size={16} />
         </button>
-        <div className="ml-1">
-          <div className="text-[14px] font-medium">Skills</div>
-          <div className="text-[10.5px]" style={{ color: "var(--faint)" }}>
+        <div className="ml-1 flex min-w-0 items-baseline gap-2.5">
+          <div className="text-[13.5px] font-medium">Skills</div>
+          <div className="hidden truncate text-[11px] sm:block" style={{ color: "var(--faint)" }}>
             reusable workflows the model can load on demand
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-[11px]" style={{ color: "var(--muted)" }}>
+          <span
+            className="rounded-full border px-2.5 py-0.5 text-[11px] tabular-nums"
+            style={{
+              borderColor: "var(--border)",
+              background: "var(--panel)",
+              color: "var(--muted)",
+            }}
+          >
             {enabledCount} of {skills.length} enabled
           </span>
           <Button
@@ -114,7 +121,7 @@ export function SkillsView() {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto w-full max-w-[860px] px-6 py-7">
           <div
             className="mb-4 rounded-xl border px-4 py-3"
@@ -155,7 +162,7 @@ export function SkillsView() {
                 return (
                   <div
                     key={skill.name}
-                    className="rounded-xl border px-4 py-3.5"
+                    className="rounded-xl border px-4 py-3.5 transition hover:border-[var(--border-strong)]"
                     style={{
                       borderColor: "var(--border)",
                       background: "var(--panel)",

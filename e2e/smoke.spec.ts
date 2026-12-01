@@ -12,10 +12,12 @@ test("boots, sends a scripted message and renders a tool card", async ({ page })
   await composer.press("Enter");
 
   await expect(page.getByText(/I received/)).toBeVisible({ timeout: 15_000 });
-  await expect(
-    page.getByRole("button", { name: /Used 1 tool/ }),
-  ).toBeVisible();
-  // The tool shows as a compact row straight away; its details stay closed.
+  const summary = page.getByRole("button", { name: /Used 1 tool/ });
+  await expect(summary).toBeVisible();
+  // Completed turns auto-collapse to one summary row. Opening it reveals the compact tool rows.
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
   const row = page.getByRole("button", { name: /Mock MCP\/echo/ });
   await expect(row).toBeVisible();
   await expect(row).toHaveAttribute("aria-expanded", "false");
@@ -29,6 +31,16 @@ test("boots, sends a scripted message and renders a tool card", async ({ page })
     timeout: 15_000,
   });
   await expect(page.getByText(/I received/)).toBeVisible();
+});
+
+test("sends directly from the empty chat screen without clicking New chat", async ({ page }) => {
+  await page.goto("/?mock=1");
+  await expect(page.getByText("A quiet place to talk to your tools.")).toBeVisible();
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(composer).toBeVisible();
+  await composer.fill("Hello directly from home");
+  await composer.press("Enter");
+  await expect(page.getByText(/I received/)).toBeVisible({ timeout: 15_000 });
 });
 
 test("quick switcher finds the demo conversation", async ({ page }) => {
@@ -59,6 +71,7 @@ test("settings, MCP, and skills screens render", async ({ page }) => {
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Providers" })).toBeVisible();
   await expect(page.getByText("Mock provider")).toBeVisible();
+  await page.getByRole("tab", { name: "Data & About" }).click();
   await page.getByRole("button", { name: "Check for updates" }).click();
   await expect(page.getByText("You're up to date.")).toBeVisible();
 
@@ -262,7 +275,7 @@ test("captures README screenshots", async ({ page }) => {
 test("export picker filters and selects a conversation", async ({ page }) => {
   await page.goto("/?mock=1");
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("tab", { name: "Data & About" }).click();
 
   const picker = page.getByRole("button", { name: "Export conversation" });
   await expect(picker).toBeVisible();

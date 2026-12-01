@@ -51,7 +51,8 @@ test.describe("question tool", () => {
 
     await expect(page.getByText("Thanks. I will target SQLite.")).toBeVisible();
 
-    // The question is one line in the transcript, like any other tool call.
+    // Completed turns auto-collapse to one summary row; opening it reveals the question tool row.
+    await page.getByRole("button", { name: /Used 1 tool/ }).click();
     const row = page.locator('[data-tool-name="question"]');
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute("data-tool-state", "completed");

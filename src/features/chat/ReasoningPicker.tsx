@@ -19,13 +19,14 @@ export function ReasoningPicker({
   conversation,
   disabled = false,
 }: {
-  conversation: Conversation;
+  conversation: Conversation | null;
   disabled?: boolean;
 }) {
+  const ensureConversation = useApp((state) => state.ensureConversation);
   const setReasoningEffort = useApp((state) => state.setReasoningEffort);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const current = conversation.reasoningEffort ?? "default";
+  const current = conversation?.reasoningEffort ?? "default";
   const selected = OPTIONS.find((option) => option.value === current) ?? OPTIONS[0]!;
 
   useEffect(() => {
@@ -39,7 +40,9 @@ export function ReasoningPicker({
 
   const choose = async (effort: ReasoningEffort) => {
     setOpen(false);
-    await setReasoningEffort(conversation.id, effort);
+    const id = conversation?.id ?? (await ensureConversation());
+    if (!id) return;
+    await setReasoningEffort(id, effort);
   };
 
   return (
@@ -48,18 +51,18 @@ export function ReasoningPicker({
         type="button"
         onClick={() => setOpen((value) => !value)}
         disabled={disabled}
-        className="focus-ring flex max-w-[130px] items-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-[10px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
+        className="focus-ring flex h-7 max-w-[136px] items-center gap-1.5 rounded-lg border border-transparent px-2 text-[11px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
         style={{ color: "var(--muted)" }}
         title={`Reasoning effort: ${selected.label}`}
         aria-label={`Reasoning effort: ${selected.label}`}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <Brain size={10} className="shrink-0" />
+        <Brain size={11} className="shrink-0" />
         <span className="truncate font-medium" style={{ color: "var(--fg)" }}>
           {selected.label}
         </span>
-        <ChevronDown size={10} className="shrink-0" />
+        <ChevronDown size={11} className="shrink-0" />
       </button>
 
       {open ? (

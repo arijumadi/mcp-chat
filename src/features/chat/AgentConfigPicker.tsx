@@ -63,11 +63,11 @@ export function AgentConfigPicker({
             type="button"
             onClick={() => setOpen((value) => (value === option.id ? null : option.id))}
             disabled={disabled}
-            className="focus-ring flex min-w-0 max-w-full items-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-[10px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-[260px]"
+            className="focus-ring flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-transparent px-2 text-[11px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-[260px]"
             style={{ color: "var(--muted)" }}
             title={option.description ?? option.name}
           >
-            <Settings2 size={10} className="shrink-0" />
+            <Settings2 size={11} className="shrink-0" />
             {/*
               The option name is hidden on a phone: "Thinking Level High" does
               not fit a 393px screen and wrapping is what made the composer tall.
@@ -79,7 +79,7 @@ export function AgentConfigPicker({
             <span className="truncate font-medium" style={{ color: "var(--fg)" }}>
               {label(option)}
             </span>
-            <ChevronDown size={10} />
+            <ChevronDown size={11} />
           </button>
           {open === option.id ? (
             <div

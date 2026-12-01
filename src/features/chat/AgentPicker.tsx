@@ -15,10 +15,11 @@ export function AgentPicker({
   conversation,
   disabled = false,
 }: {
-  conversation: Conversation;
+  conversation: Conversation | null;
   disabled?: boolean;
 }) {
   const toast = useApp((state) => state.toast);
+  const ensureConversation = useApp((state) => state.ensureConversation);
   const refreshConversations = useApp((state) => state.refreshConversations);
   const refreshAgentConfig = useApp((state) => state.refreshAgentConfig);
   const refreshAgentCommands = useApp((state) => state.refreshAgentCommands);
@@ -54,14 +55,16 @@ export function AgentPicker({
 
   if (agents.length === 0) return null;
 
-  const bound = conversation.acpAgent ?? null;
+  const bound = conversation?.acpAgent ?? null;
   const label = bound ? (agents.find((a) => a.slug === bound)?.name ?? bound) : "Jarvis";
 
   const choose = async (slug: string | null) => {
     setBusy(true);
     try {
+      const id = conversation?.id ?? (await ensureConversation());
+      if (!id) return;
       await call("set_conversation_acp_agent", {
-        conversationId: conversation.id,
+        conversationId: id,
         slug,
       });
       await refreshConversations();
@@ -75,8 +78,8 @@ export function AgentPicker({
         setPreparing(true);
         for (let attempt = 0; attempt < 40; attempt += 1) {
           const [config] = await Promise.all([
-            refreshAgentConfig(conversation.id),
-            refreshAgentCommands(conversation.id),
+            refreshAgentConfig(id),
+            refreshAgentCommands(id),
           ]);
           if (config.length > 0) break;
           await new Promise((resolve) => setTimeout(resolve, 150));
@@ -84,8 +87,8 @@ export function AgentPicker({
         setPreparing(false);
       } else {
         await Promise.all([
-          refreshAgentConfig(conversation.id),
-          refreshAgentCommands(conversation.id),
+          refreshAgentConfig(id),
+          refreshAgentCommands(id),
         ]);
       }
 
@@ -108,7 +111,7 @@ export function AgentPicker({
         type="button"
         onClick={() => setOpen((value) => !value)}
         disabled={disabled || busy}
-        className="focus-ring flex max-w-[200px] items-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-[10px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
+        className="focus-ring flex h-7 max-w-[200px] items-center gap-1.5 rounded-lg border border-transparent px-2 text-[11px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
         style={{ color: "var(--muted)" }}
         title={bound ? "This chat runs on an ACP agent" : "Change agent"}
       >
@@ -117,11 +120,11 @@ export function AgentPicker({
           {label}
         </span>
         {preparing ? (
-          <span className="truncate text-[10px]" style={{ color: "var(--muted)" }}>
+          <span className="truncate text-[10.5px]" style={{ color: "var(--muted)" }}>
             starting…
           </span>
         ) : null}
-        <ChevronDown size={10} />
+        <ChevronDown size={11} />
       </button>
       {open ? (
         <div

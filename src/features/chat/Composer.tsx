@@ -37,7 +37,7 @@ function contextRange(context: Pick<ContextItem, "startLine" | "endLine">): stri
     : `:${context.startLine}-${context.endLine}`;
 }
 
-export function Composer({ conversation }: { conversation: Conversation }) {
+export function Composer({ conversation }: { conversation: Conversation | null }) {
   const value = useApp((state) => state.draft);
   const setValue = useApp((state) => state.setDraft);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -72,7 +72,7 @@ export function Composer({ conversation }: { conversation: Conversation }) {
   const agentCommands = useApp((state) => state.agentCommands);
   const refreshAgentCommands = useApp((state) => state.refreshAgentCommands);
   const refreshAgentConfig = useApp((state) => state.refreshAgentConfig);
-  const isAcp = Boolean(conversation.acpAgent);
+  const isAcp = Boolean(conversation?.acpAgent);
   const disabled = providers.length === 0;
   const hasContent =
     value.trim().length > 0 || pendingAttachments.length > 0 || contexts.length > 0;
@@ -84,24 +84,25 @@ export function Composer({ conversation }: { conversation: Conversation }) {
   // keeps the same conversation id, so id alone never re-ran this and the
   // model picker stayed empty until the first message.
   useEffect(() => {
+    if (!conversation?.id) return;
     void refreshAgentCommands(conversation.id);
     void refreshAgentConfig(conversation.id);
   }, [
-    conversation.id,
-    conversation.acpAgent,
+    conversation?.id,
+    conversation?.acpAgent,
     refreshAgentCommands,
     refreshAgentConfig,
   ]);
 
   useEffect(() => {
-    if (!active) {
+    if (!active && conversation?.id) {
       void refreshAgentCommands(conversation.id);
       void refreshAgentConfig(conversation.id);
     }
   }, [
     active,
-    conversation.id,
-    conversation.acpAgent,
+    conversation?.id,
+    conversation?.acpAgent,
     refreshAgentCommands,
     refreshAgentConfig,
   ]);
@@ -201,7 +202,9 @@ export function Composer({ conversation }: { conversation: Conversation }) {
     // An ACP agent may implement /compact itself, so Jarvis must not intercept
     // it: the text is forwarded and the agent decides.
     const compact =
-      pendingAttachments.length === 0 && !isAcp ? parseCompactCommand(text) : null;
+      conversation && pendingAttachments.length === 0 && !isAcp
+        ? parseCompactCommand(text)
+        : null;
     if (compact) {
       // The draft stays until the user confirms, so Cancel loses nothing.
       openCompact(compact.focus);
@@ -360,13 +363,12 @@ export function Composer({ conversation }: { conversation: Conversation }) {
         ) : null}
         <div
           className={cn(
-            "rounded-xl border p-1.5 transition",
+            "composer-shell rounded-2xl border p-2 transition",
             active && "opacity-95",
           )}
           style={{
             borderColor: "var(--border-strong)",
             background: "var(--panel)",
-            boxShadow: "0 8px 28px rgb(0 0 0 / 0.06)",
           }}
         >
           {pendingAttachments.length > 0 ? (
@@ -527,12 +529,12 @@ export function Composer({ conversation }: { conversation: Conversation }) {
                   ? "Message the agent, or type / for its commands…"
                   : "Message the model…"
             }
-            className="composer-input max-h-[200px] min-h-[34px] w-full resize-none bg-transparent px-1.5 py-1.5 leading-relaxed outline-none placeholder:text-[var(--faint)] disabled:cursor-not-allowed"
+            className="composer-input max-h-[200px] min-h-[38px] w-full resize-none bg-transparent px-2 py-1.5 leading-relaxed outline-none placeholder:text-[var(--faint)] disabled:cursor-not-allowed"
             style={{ fontSize: "calc(var(--chat-fs) - 1px)" }}
             title="Enter to send · Shift+Enter for a new line · drop or paste files"
             aria-label="Message"
           />
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 px-0.5 sm:flex-nowrap">
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 px-0.5 sm:flex-nowrap">
             <button
               type="button"
               onClick={() => void chooseFiles()}
@@ -543,13 +545,13 @@ export function Composer({ conversation }: { conversation: Conversation }) {
               aria-label="Attach files or images"
             >
               {attaching ? (
-                <Loader2 size={13} className="animate-spin" />
+                <Loader2 size={14} className="animate-spin" />
               ) : (
-                <Paperclip size={13} />
+                <Paperclip size={14} />
               )}
             </button>
             <div className="flex min-w-0 flex-1 items-center gap-1">
-              {conversation.acpAgent ? (
+              {conversation?.acpAgent ? (
                 <AgentConfigPicker
                   conversation={conversation}
                   disabled={active}
@@ -604,72 +606,74 @@ export function Composer({ conversation }: { conversation: Conversation }) {
           </div>
         </div>
         {/*
-          Agent and workspace moved out of the box. Both are per-chat settings
-          that change rarely, and sitting next to the composer buttons they made
-          the input look crowded for no benefit while typing.
+          Layer 2: compact per-chat pickers on the left and live session/context
+          telemetry on the right without redundant static instructions.
         */}
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 px-0.5 sm:flex-nowrap">
-          {conversation.acpAgent ? (
-            <AgentConfigPicker
-              conversation={conversation}
-              disabled={active}
-              withoutCategories={["model", "thought_level"]}
-            />
-          ) : (
-            <ReasoningPicker conversation={conversation} disabled={active} />
-          )}
-          <AutoApproveButton />
-          <span className="mx-0.5 hidden h-3 w-px sm:block" style={{ background: "var(--border)" }} />
-          <AgentPicker conversation={conversation} disabled={active} />
-          {conversation.acpAgent ? (
-            <button
-              type="button"
-              onClick={() => setSessionPickerOpen(true)}
-              disabled={active}
-              className="focus-ring flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-[10px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
-              style={{ color: "var(--muted)" }}
-              title="Continue a session that already exists on the agent"
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {conversation?.acpAgent ? (
+              <AgentConfigPicker
+                conversation={conversation}
+                disabled={active}
+                withoutCategories={["model", "thought_level"]}
+              />
+            ) : (
+              <ReasoningPicker conversation={conversation} disabled={active} />
+            )}
+            <AutoApproveButton />
+            <span className="mx-0.5 hidden h-3 w-px sm:block" style={{ background: "var(--border)" }} />
+            <AgentPicker conversation={conversation} disabled={active} />
+            {conversation?.acpAgent ? (
+              <button
+                type="button"
+                onClick={() => setSessionPickerOpen(true)}
+                disabled={active}
+                className="focus-ring flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2 text-[11px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ color: "var(--muted)" }}
+                title="Continue a session that already exists on the agent"
+              >
+                <History size={11} className="shrink-0" />
+                <span className="truncate font-medium" style={{ color: "var(--fg)" }}>
+                  Sessions
+                </span>
+              </button>
+            ) : null}
+            <WorkspacePicker conversation={conversation} disabled={active} />
+          </div>
+          {steering || active || usage ? (
+            <span
+              className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-[10.5px] tabular-nums"
+              style={{ color: "var(--faint)", background: "var(--panel-2)" }}
             >
-              <History size={10} className="shrink-0" />
-              <span className="truncate font-medium" style={{ color: "var(--fg)" }}>
-                Sessions
-              </span>
-            </button>
+              {steering
+                ? "Steering… stopping current turn"
+                : (
+                  <>
+                    {active && step
+                      ? step.max > 0
+                        ? `step ${step.current}/${step.max} · `
+                        : `step ${step.current} · `
+                      : ""}
+                    {usage
+                      ? `${active ? "Esc to stop · " : ""}ctx ~${formatTokens(usage.promptTokens)} / ${formatTokens(usage.contextWindow)}${
+                          usage.completionTokens > 0
+                            ? ` · out ${formatTokens(usage.completionTokens)}`
+                            : ""
+                        }`
+                      : "Esc to stop"}
+                  </>
+                )}
+            </span>
           ) : null}
-          <WorkspacePicker conversation={conversation} disabled={active} />
-        </div>
-        <div
-          className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[10px]"
-          style={{ color: "var(--faint)" }}
-        >
-          <span className="hidden sm:inline">
-            {steering
-              ? "Steering… stopping the current turn"
-              : "Enter to send · Shift+Enter newline"}
-          </span>
-          <span className="min-w-0 truncate">
-            {active && step
-              ? step.max > 0
-                ? `step ${step.current}/${step.max} · `
-                : `step ${step.current} · `
-              : ""}
-            {usage
-              ? `${active ? "Esc to stop · " : ""}ctx ~${formatTokens(usage.promptTokens)} / ${formatTokens(usage.contextWindow)}${
-                  usage.completionTokens > 0
-                    ? ` · out ${formatTokens(usage.completionTokens)}`
-                    : ""
-                }`
-              : active
-                ? "Esc to stop"
-                : "Answers can be wrong. Check tool output."}
-          </span>
         </div>
       </div>
-      <AgentSessionPicker
-        conversation={conversation}
-        open={sessionPickerOpen}
-        onClose={() => setSessionPickerOpen(false)}
-      />
+      {conversation ? (
+        <AgentSessionPicker
+          conversation={conversation}
+          open={sessionPickerOpen}
+          onClose={() => setSessionPickerOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

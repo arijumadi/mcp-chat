@@ -4,7 +4,6 @@ import {
   FolderTree,
   MessageSquare,
   PanelLeft,
-  Plus,
   Settings,
   Plug,
 } from "lucide-react";
@@ -29,7 +28,6 @@ export function ChatView() {
   const toggleSidebar = useApp((state) => state.toggleSidebar);
   const setView = useApp((state) => state.setView);
   const setDraft = useApp((state) => state.setDraft);
-  const newChat = useApp((state) => state.newChat);
   const openConversation = useApp((state) => state.openConversation);
   const renameConversation = useApp((state) => state.renameConversation);
   const conversation =
@@ -39,6 +37,13 @@ export function ChatView() {
   const [editingTitle, setEditingTitle] = useState(false);
   const [title, setTitle] = useState("");
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
+
+  const pickPrompt = (prompt: string) => {
+    setDraft(prompt);
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus();
+    });
+  };
 
   if (!conversation) {
     return (
@@ -54,7 +59,7 @@ export function ChatView() {
         servers={servers.length}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
-        onNewChat={(seed) => void newChat(seed)}
+        onSelectPrompt={pickPrompt}
         onSettings={() => setView("settings")}
         onServers={() => setView("servers")}
       />
@@ -73,8 +78,8 @@ export function ChatView() {
     <div className="flex h-full min-w-0 flex-1">
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <header
-          className="flex h-11 shrink-0 items-center gap-1.5 px-3"
-          style={{ background: "var(--bg)" }}
+          className="flex h-12 shrink-0 items-center gap-1.5 border-b px-3"
+          style={{ background: "var(--bg)", borderColor: "var(--border)" }}
         >
           {!sidebarOpen ? (
             <button
@@ -128,6 +133,18 @@ export function ChatView() {
                 {conversation.title}
               </button>
             )}
+            {conversation.acpAgent ? (
+              <span
+                className="shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                style={{
+                  borderColor: "var(--border)",
+                  background: "var(--panel)",
+                  color: "var(--muted)",
+                }}
+              >
+                ACP
+              </span>
+            ) : null}
             {conversation.parentId ? (
               <span
                 className="shrink-0 rounded border px-1 py-0.5 text-[9px] uppercase tracking-wide"
@@ -166,7 +183,7 @@ export function ChatView() {
                 tools.
               </p>
               {providers.length > 0 ? (
-                <QuickStarts onSelect={(prompt) => setDraft(prompt)} />
+                <QuickStarts onSelect={pickPrompt} />
               ) : null}
             </div>
           </div>
@@ -214,13 +231,13 @@ const QUICK_STARTS = [
 
 function QuickStarts({ onSelect }: { onSelect: (prompt: string) => void }) {
   return (
-    <div className="mt-6 grid w-full gap-2 text-left sm:grid-cols-3">
+    <div className="mt-6 grid w-full gap-2.5 text-left sm:grid-cols-3">
       {QUICK_STARTS.map((item) => (
         <button
           key={item.title}
           type="button"
           onClick={() => onSelect(item.prompt)}
-          className="focus-ring rounded-xl border px-3 py-3 text-left transition hover:bg-[var(--panel-2)]"
+          className="focus-ring rounded-xl border px-3.5 py-3 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--panel-2)]"
           style={{ borderColor: "var(--border)", background: "var(--panel)" }}
         >
           <div className="text-[12.5px] font-medium">{item.title}</div>
@@ -239,7 +256,7 @@ function EmptyChat({
   servers,
   sidebarOpen,
   onToggleSidebar,
-  onNewChat,
+  onSelectPrompt,
   onSettings,
   onServers,
 }: {
@@ -248,13 +265,21 @@ function EmptyChat({
   servers: number;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  onNewChat: (seed?: string) => void;
+  onSelectPrompt: (prompt: string) => void;
   onSettings: () => void;
   onServers: () => void;
 }) {
+  const modHint =
+    typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
+      ? "⌘K"
+      : "Ctrl+K";
+
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-2 px-3">
+      <header
+        className="flex h-12 shrink-0 items-center gap-2 border-b px-3"
+        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+      >
         {!sidebarOpen ? (
           <button
             onClick={onToggleSidebar}
@@ -264,8 +289,8 @@ function EmptyChat({
             <PanelLeft size={15} />
           </button>
         ) : null}
-        <div className="ml-1 text-[11.5px]" style={{ color: "var(--faint)" }}>
-          No conversation open
+        <div className="ml-1 text-[12px] font-medium" style={{ color: "var(--muted)" }}>
+          New conversation
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           <Button size="sm" variant="ghost" icon={<Plug size={13} />} onClick={onServers}>
@@ -276,10 +301,10 @@ function EmptyChat({
           </Button>
         </div>
       </header>
-      <div className="flex min-h-0 flex-1 items-center justify-center px-6">
-        <div className="w-full max-w-[640px] text-center">
-          <div className="mx-auto mb-5 flex justify-center">
-            <Logo size={64} />
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-6">
+        <div className="w-full max-w-[660px] text-center">
+          <div className="mx-auto mb-4 flex justify-center">
+            <Logo size={56} />
           </div>
           <h1 className="text-[24px] font-semibold tracking-[-0.03em]">
             A quiet place to talk to your tools.
@@ -288,20 +313,6 @@ function EmptyChat({
             Stream answers from your own model endpoint and run remote MCP tools with explicit
             approval. Everything stays on this machine.
           </p>
-          <div className="mt-6 flex items-center justify-center gap-2">
-            <Button variant="primary" icon={<Plus size={14} />} onClick={() => onNewChat()}>
-              New chat
-            </Button>
-            {providers === 0 ? (
-              <Button variant="secondary" onClick={onSettings}>
-                Add a provider
-              </Button>
-            ) : (
-              <Button variant="secondary" icon={<Plug size={14} />} onClick={onServers}>
-                MCP servers
-              </Button>
-            )}
-          </div>
           {providers === 0 || !hasProviderKey ? (
             <SetupChecklist
               providers={providers}
@@ -311,10 +322,10 @@ function EmptyChat({
               onServers={onServers}
             />
           ) : (
-            <QuickStarts onSelect={(prompt) => onNewChat(prompt)} />
+            <QuickStarts onSelect={onSelectPrompt} />
           )}
           <div
-            className="mt-6 flex items-center justify-center gap-4 text-[10.5px]"
+            className="mt-5 flex items-center justify-center gap-3 text-[11px]"
             style={{ color: "var(--faint)" }}
           >
             <span className={cn(providers > 0 ? "text-[var(--accent)]" : "")}>
@@ -325,10 +336,11 @@ function EmptyChat({
               {servers} MCP server{servers === 1 ? "" : "s"}
             </span>
             <span>·</span>
-            <span>⌘K to switch</span>
+            <span>{modHint} to switch</span>
           </div>
         </div>
       </div>
+      <Composer conversation={null} />
     </div>
   );
 }

@@ -145,8 +145,8 @@ export function ServersView() {
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <header
-        className="flex h-14 shrink-0 items-center gap-2 border-b px-3"
-        style={{ borderColor: "var(--border)" }}
+        className="flex h-12 shrink-0 items-center gap-2 border-b px-3"
+        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
       >
         <button
           onClick={() => setView("chat")}
@@ -155,9 +155,9 @@ export function ServersView() {
         >
           <ArrowLeft size={16} />
         </button>
-        <div className="ml-1">
-          <div className="text-[14px] font-medium">MCP servers</div>
-          <div className="text-[10.5px]" style={{ color: "var(--faint)" }}>
+        <div className="ml-1 flex min-w-0 items-baseline gap-2.5">
+          <div className="text-[13.5px] font-medium">MCP servers</div>
+          <div className="hidden truncate text-[11px] sm:block" style={{ color: "var(--faint)" }}>
             remote HTTP + local stdio (npx) · manual approval by default
           </div>
         </div>
@@ -185,7 +185,7 @@ export function ServersView() {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto w-full max-w-[860px] px-6 py-7">
           {servers.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -219,7 +219,7 @@ export function ServersView() {
                 return (
                   <div
                     key={server.id}
-                    className="overflow-hidden rounded-xl border"
+                    className="overflow-hidden rounded-xl border transition hover:border-[var(--border-strong)]"
                     style={{ borderColor: "var(--border)", background: "var(--panel)" }}
                   >
                     <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">

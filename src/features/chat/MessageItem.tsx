@@ -57,7 +57,7 @@ export const MessageItem = memo(function MessageItem({
       <>
         <div className="animate-in flex justify-end py-(--message-py)">
           <div
-            className="group flex max-w-[85%] flex-col items-end"
+            className="group relative flex max-w-[85%] flex-col items-end"
             data-testid="user-message"
             data-message-id={message.id}
           >
@@ -104,7 +104,10 @@ export const MessageItem = memo(function MessageItem({
               {text}
             </div>
           ) : null}
-          <div className="mt-0.5 flex h-6 items-center justify-end gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+          <div
+            className="absolute top-full right-0 z-10 mt-0.5 flex h-6 items-center justify-end gap-0.5 rounded-lg border px-1.5 opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-within:opacity-100"
+            style={{ background: "var(--panel)", borderColor: "var(--border)" }}
+          >
             <span
               className="mr-1 text-[length:var(--fs-meta)] tabular-nums"
               style={{ color: "var(--muted)" }}
@@ -204,7 +207,7 @@ export const MessageItem = memo(function MessageItem({
   );
 
   return (
-    <div ref={copyRoot} className="group animate-in py-(--message-py)">
+    <div ref={copyRoot} className="group relative animate-in py-(--message-py)">
       {!hasVisible && streaming && !hideThinking ? <Thinking /> : null}
       {parts.map((part) => {
         if (part.kind === "text") {
@@ -297,7 +300,10 @@ export const MessageItem = memo(function MessageItem({
         </div>
       ) : null}
       {copyText ? (
-        <div className="mt-1 flex h-6 items-center opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+        <div
+          className="absolute right-0 -bottom-2 z-10 flex h-6 items-center rounded-lg border px-1 opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-within:opacity-100"
+          style={{ background: "var(--panel)", borderColor: "var(--border)" }}
+        >
           <CopyButton payload={copyPayload} />
         </div>
       ) : null}

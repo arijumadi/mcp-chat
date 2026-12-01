@@ -93,7 +93,7 @@ export function Modal({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         aria-label="Close dialog"
-        className="absolute inset-0 bg-black/45"
+        className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
         onClick={onClose}
       />
       <div
@@ -103,7 +103,7 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "animate-in relative flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl",
+          "animate-in relative flex max-h-[88vh] w-full flex-col overflow-hidden overscroll-contain rounded-2xl border shadow-2xl",
           widths[width],
         )}
         style={{
@@ -132,7 +132,7 @@ export function Modal({
             <X size={16} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
         {footer ? (
           <div
             className="flex items-center justify-end gap-2 border-t px-5 py-3.5"

@@ -462,4 +462,84 @@ describe("transcript event reducer", () => {
     expect(get().activeId).toBe("c1");
     expect(get().messages).toHaveLength(1);
   });
+
+  it("creates a conversation automatically when sending from empty chat", async () => {
+    const createdConversation = {
+      id: "c-new",
+      title: "New chat",
+      createdAt: 1,
+      updatedAt: 1,
+      providerId: "p1",
+      model: "mock",
+      reasoningEffort: "default" as const,
+      workspaceRoot: "/home/you/project",
+      systemPrompt: null,
+      archived: false,
+      pinned: false,
+      maxSteps: 25,
+      toolMode: "lazy" as const,
+      serversConfigured: false,
+    };
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "create_conversation") return createdConversation;
+      if (command === "send_message") {
+        return {
+          id: "m-new",
+          conversationId: String(args?.conversationId),
+          role: "user",
+          createdAt: 2,
+          status: "completed",
+          error: null,
+          parts: [
+            {
+              id: "p1",
+              messageId: "m-new",
+              idx: 0,
+              kind: "text",
+              payloadJson: JSON.stringify({ text: String(args?.text ?? "") }),
+            },
+          ],
+        };
+      }
+      if (command === "list_conversations") return [createdConversation];
+      return [];
+    });
+    window.__MCP_CHAT_MOCK__ = {
+      invoke: invoke as never,
+      subscribe: () => () => undefined,
+    };
+
+    useApp.setState({
+      activeId: null,
+      conversations: [],
+      messages: [],
+      providers: [
+        {
+          id: "p1",
+          name: "Mock",
+          kind: "openai_compat",
+          baseUrl: "http://localhost/v1",
+          model: "mock",
+          apiKeyRef: "p1",
+          contextWindow: 128000,
+          maxOutputTokens: 8192,
+          createdAt: 0,
+          updatedAt: 0,
+          hasKey: true,
+          keyHint: null,
+          models: [],
+        },
+      ],
+    });
+
+    await get().sendMessage("First direct message");
+    expect(get().activeId).toBe("c-new");
+    expect(get().conversations[0]?.id).toBe("c-new");
+    expect(get().messages).toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith("create_conversation", expect.anything());
+    expect(invoke).toHaveBeenCalledWith(
+      "send_message",
+      expect.objectContaining({ conversationId: "c-new", text: "First direct message" }),
+    );
+  });
 });

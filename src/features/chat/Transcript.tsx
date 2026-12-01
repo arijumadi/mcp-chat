@@ -170,7 +170,7 @@ export function Transcript() {
         ref={container}
         onScroll={onScroll}
         onWheel={onWheel}
-        className="h-full overflow-y-auto"
+        className="transcript-scroll h-full overflow-y-auto"
       >
         <div
           ref={content}
@@ -264,8 +264,11 @@ export function Transcript() {
       {showJump ? (
         <button
           onClick={() => scrollToBottom()}
-          className="focus-ring absolute right-6 bottom-4 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[length:var(--fs-mono)] shadow-lg transition hover:bg-[var(--panel-2)]"
-          style={{ background: "var(--panel)", borderColor: "var(--border)" }}
+          className="focus-ring absolute right-6 bottom-4 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[length:var(--fs-mono)] shadow-lg backdrop-blur-md transition hover:bg-[var(--panel-2)]"
+          style={{
+            background: "color-mix(in srgb, var(--panel) 88%, transparent)",
+            borderColor: "var(--border-strong)",
+          }}
         >
           <ArrowDown size={12} /> Latest
         </button>

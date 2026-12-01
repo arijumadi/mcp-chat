@@ -203,4 +203,24 @@ describe("Composer", () => {
     expect(sendMessage).toHaveBeenCalledWith("/compactor is a path");
     expect(openCompact).not.toHaveBeenCalled();
   });
+
+  it("renders on an empty chat and sends messages without an existing conversation", () => {
+    const sendMessage = vi.fn().mockResolvedValue(undefined);
+    const openCompact = vi.fn();
+    useApp.setState({
+      providers: [provider],
+      status: "idle",
+      step: null,
+      limitReached: false,
+      continueTurn: vi.fn(),
+      draft: "Hello from empty home",
+      pendingAttachments: [],
+      sendMessage,
+      openCompact,
+    });
+    render(<Composer conversation={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(sendMessage).toHaveBeenCalledWith("Hello from empty home");
+    expect(openCompact).not.toHaveBeenCalled();
+  });
 });

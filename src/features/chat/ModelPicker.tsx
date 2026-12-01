@@ -10,22 +10,22 @@ export function ModelPicker({
   conversation,
   disabled = false,
 }: {
-  conversation: Conversation;
+  conversation: Conversation | null;
   disabled?: boolean;
 }) {
   const providers = useApp((state) => state.providers);
   const applyModel = useApp((state) => state.setModel);
   const setView = useApp((state) => state.setView);
   const [open, setOpen] = useState(false);
-  const [providerId, setProviderId] = useState(conversation.providerId ?? "");
-  const [selectedModel, setSelectedModel] = useState(conversation.model ?? "");
+  const [providerId, setProviderId] = useState(conversation?.providerId ?? "");
+  const [selectedModel, setSelectedModel] = useState(conversation?.model ?? "");
   const [modelQuery, setModelQuery] = useState("");
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setProviderId(conversation.providerId ?? providers[0]?.id ?? "");
-    setSelectedModel(conversation.model ?? providers[0]?.model ?? "");
-  }, [conversation.providerId, conversation.model, providers]);
+    setProviderId(conversation?.providerId ?? providers[0]?.id ?? "");
+    setSelectedModel(conversation?.model ?? providers[0]?.model ?? "");
+  }, [conversation?.providerId, conversation?.model, providers]);
 
   useEffect(() => {
     if (open) setModelQuery("");
@@ -63,13 +63,13 @@ export function ModelPicker({
       <button
         onClick={() => setOpen((value) => !value)}
         disabled={disabled}
-        className="focus-ring flex max-w-[200px] items-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-[10px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
+        className="focus-ring flex h-7 max-w-[210px] items-center gap-1.5 rounded-lg border border-transparent px-2 text-[11.5px] transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-50"
         style={{ color: "var(--muted)" }}
         title="Change model"
       >
         <span className="truncate font-medium" style={{ color: "var(--fg)" }}>
           {provider
-            ? shortModelName(conversation.model ?? provider.model ?? "model")
+            ? shortModelName(conversation?.model ?? provider.model ?? "model")
             : "No provider"}
         </span>
         {provider &&
@@ -84,7 +84,7 @@ export function ModelPicker({
             aria-label="Provider key missing"
           />
         ) : null}
-        <ChevronDown size={10} className="shrink-0" />
+        <ChevronDown size={11} className="shrink-0" />
       </button>
 
       {open ? (

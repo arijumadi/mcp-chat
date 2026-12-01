@@ -27,7 +27,7 @@ export function AutoApproveButton() {
       <button
         type="button"
         onClick={() => void toggle()}
-        className="focus-ring flex items-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-[10px] transition hover:bg-[var(--panel-2)]"
+        className="focus-ring flex h-7 items-center gap-1.5 rounded-lg border border-transparent px-2 text-[11px] transition hover:bg-[var(--panel-2)]"
         style={{
           borderColor: enabled ? "var(--accent)" : "transparent",
           background: enabled ? "var(--accent-soft)" : "transparent",
@@ -39,8 +39,8 @@ export function AutoApproveButton() {
             : "Enable auto-approve for this chat, including its ACP agent"
         }
       >
-        <ShieldCheck size={10} />
-        <span>Auto</span>
+        <ShieldCheck size={11} />
+        <span className="font-medium">Auto</span>
       </button>
 
       <Modal

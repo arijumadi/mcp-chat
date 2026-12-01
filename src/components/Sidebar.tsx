@@ -10,6 +10,7 @@ import {
   Settings,
   Trash2,
   Workflow,
+  X,
 } from "lucide-react";
 import { useApp } from "@/app/store";
 import { Button } from "@/components/Button";
@@ -62,61 +63,118 @@ export function Sidebar() {
     };
   }, [query, search]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (editingId || deleting) return;
+      if (window.matchMedia("(max-width: 639px)").matches) {
+        toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editingId, deleting, toggleSidebar]);
+
   const groups = groupConversations(conversations);
+  const modHint =
+    typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
+      ? "⌘K"
+      : "Ctrl K";
 
   return (
-    // On a phone the sidebar is an overlay rather than a column: at 260px it
-    // took two thirds of a 393px screen and left the chat unusable.
-    <aside
-      className="fixed inset-y-0 left-0 z-40 flex h-full w-[260px] max-w-[85vw] shrink-0 flex-col border-r shadow-2xl sm:static sm:z-auto sm:max-w-none sm:shadow-none"
-      style={{ background: "var(--panel)", borderColor: "var(--border)" }}
-    >
-      <div className="flex items-center gap-2 px-3 pt-3.5 pb-2">
-        <Logo size={30} />
-        <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-semibold tracking-[-0.01em]">Jarvis</div>
-          <div className="text-[10.5px]" style={{ color: "var(--faint)" }}>
-            Virtual Intelligence System
+    <>
+      <button
+        type="button"
+        onClick={toggleSidebar}
+        aria-label="Close sidebar"
+        className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] sm:hidden"
+      />
+      {/* On a phone the sidebar is an overlay rather than a column: at 260px it
+          took two thirds of a 393px screen and left the chat unusable. */}
+      <aside
+        className="fixed inset-y-0 left-0 z-40 flex h-full w-[260px] max-w-[85vw] shrink-0 flex-col border-r overscroll-contain shadow-2xl sm:static sm:z-auto sm:max-w-none sm:shadow-none"
+        style={{ background: "var(--panel)", borderColor: "var(--border)" }}
+      >
+        <div className="flex h-12 items-center gap-2 border-b px-3" style={{ borderColor: "var(--border)" }}>
+          <Logo size={26} />
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="text-[13.5px] font-semibold tracking-[-0.01em]">Jarvis</div>
+            <div className="truncate text-[10.5px]" style={{ color: "var(--faint)" }}>
+              Virtual Intelligence System
+            </div>
+          </div>
+          <button
+            onClick={toggleSidebar}
+            className="focus-ring rounded-lg p-1.5 transition hover:bg-[var(--panel-2)]"
+            title="Collapse sidebar"
+            aria-label="Collapse sidebar"
+          >
+            <PanelLeftClose size={16} />
+          </button>
+        </div>
+
+        <div className="space-y-2 px-3 pt-2.5 pb-2">
+          <Button
+            variant="secondary"
+            className="w-full justify-start border-[var(--border-strong)] bg-[var(--bg)] font-medium shadow-2xs hover:bg-[var(--panel-2)]"
+            icon={<Plus size={15} style={{ color: "var(--accent)" }} />}
+            onClick={() => {
+              void newChat();
+              closeOnNarrow();
+            }}
+          >
+            New chat
+          </Button>
+
+          <div className="relative">
+            <Search
+              size={14}
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2"
+              style={{ color: "var(--faint)" }}
+            />
+            <input
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                if (!event.target.value) clearSearch();
+              }}
+              placeholder="Search conversations"
+              aria-label="Search conversations"
+              className={cn(
+                inputClass,
+                "h-8 bg-[var(--bg)]/60 py-1 pr-12 pl-8 text-[12.5px]",
+              )}
+              style={{ borderColor: "var(--border)" }}
+            />
+            {query ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  clearSearch();
+                }}
+                aria-label="Clear search"
+                className="focus-ring absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 transition hover:bg-[var(--panel-2)]"
+                style={{ color: "var(--muted)" }}
+              >
+                <X size={13} />
+              </button>
+            ) : (
+              <span
+                className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border px-1 py-0.5 font-mono text-[10px] leading-none"
+                style={{
+                  borderColor: "var(--border)",
+                  color: "var(--faint)",
+                  background: "var(--panel)",
+                }}
+                aria-hidden="true"
+              >
+                {modHint}
+              </span>
+            )}
           </div>
         </div>
-        <button
-          onClick={toggleSidebar}
-          className="focus-ring rounded-lg p-1.5 transition hover:bg-[var(--panel-2)]"
-          title="Collapse sidebar"
-          aria-label="Collapse sidebar"
-        >
-          <PanelLeftClose size={16} />
-        </button>
-      </div>
-
-      <div className="px-3 pb-2">
-        <Button
-          variant="secondary"
-          className="w-full justify-start"
-          icon={<Plus size={15} />}
-          onClick={() => void newChat()}
-        >
-          New chat
-        </Button>
-      </div>
-
-      <div className="relative px-3 pb-2">
-        <Search
-          size={14}
-          className="pointer-events-none absolute top-1/2 left-[22px] -translate-y-1/2"
-          style={{ color: "var(--faint)" }}
-        />
-        <input
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            if (!event.target.value) clearSearch();
-          }}
-          placeholder="Search conversations"
-          className={cn(inputClass, "h-8 py-1 pl-8 text-[12.5px]")}
-          style={{ borderColor: "var(--border)" }}
-        />
-      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {query.trim() ? (
@@ -214,45 +272,54 @@ export function Sidebar() {
                           setEditingId(conversation.id);
                           setDraft(conversation.title);
                         }}
-                        className="focus-ring min-w-0 flex-1 truncate py-2 pr-1 pl-1.5 text-left text-[12.5px]"
+                        className="focus-ring min-w-0 flex-1 truncate py-2 pr-2.5 pl-1.5 text-left text-[12.5px]"
                         title={conversation.title}
                       >
                         {conversation.title}
                       </button>
                     )}
-                    <button
-                      onClick={() =>
-                        void setConversationPinned(
-                          conversation.id,
-                          !conversation.pinned,
-                        )
-                      }
+                    <div
                       className={cn(
-                        "focus-ring rounded p-1 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--panel)]",
-                        conversation.pinned ? "opacity-100" : "opacity-0",
+                        "absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-r-lg pr-1 pl-6 transition-opacity",
+                        active
+                          ? "bg-gradient-to-l from-[var(--panel-2)] via-[var(--panel-2)] to-transparent"
+                          : "bg-gradient-to-l from-[var(--panel)] via-[var(--panel)] to-transparent group-hover:from-[var(--panel-2)] group-hover:via-[var(--panel-2)]",
+                        conversation.pinned
+                          ? "opacity-100"
+                          : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
                       )}
-                      style={{
-                        color: conversation.pinned ? "var(--accent)" : undefined,
-                      }}
-                      title={conversation.pinned ? "Unpin conversation" : "Pin conversation"}
-                      aria-label={
-                        conversation.pinned ? "Unpin conversation" : "Pin conversation"
-                      }
-                      aria-pressed={conversation.pinned}
                     >
-                      <Pin
-                        size={12}
-                        fill={conversation.pinned ? "currentColor" : "none"}
-                      />
-                    </button>
-                    <button
-                      onClick={() => setDeleting(conversation.id)}
-                      className="focus-ring mr-1 rounded p-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:text-[var(--danger)]"
-                      title="Delete conversation"
-                      aria-label="Delete conversation"
-                    >
-                      <Trash2 size={12.5} />
-                    </button>
+                      <button
+                        onClick={() => setDeleting(conversation.id)}
+                        className="focus-ring max-w-0 overflow-hidden rounded p-1 opacity-0 transition-all group-hover:max-w-7 group-hover:opacity-100 group-focus-within:max-w-7 group-focus-within:opacity-100 focus-visible:max-w-7 focus-visible:opacity-100 hover:text-[var(--danger)]"
+                        title="Delete conversation"
+                        aria-label="Delete conversation"
+                      >
+                        <Trash2 size={12.5} />
+                      </button>
+                      <button
+                        onClick={() =>
+                          void setConversationPinned(
+                            conversation.id,
+                            !conversation.pinned,
+                          )
+                        }
+                        className="focus-ring rounded p-1 transition hover:bg-[var(--panel)]"
+                        style={{
+                          color: conversation.pinned ? "var(--accent)" : undefined,
+                        }}
+                        title={conversation.pinned ? "Unpin conversation" : "Pin conversation"}
+                        aria-label={
+                          conversation.pinned ? "Unpin conversation" : "Pin conversation"
+                        }
+                        aria-pressed={conversation.pinned}
+                      >
+                        <Pin
+                          size={12}
+                          fill={conversation.pinned ? "currentColor" : "none"}
+                        />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -276,11 +343,14 @@ export function Sidebar() {
         style={{ borderColor: "var(--border)" }}
       >
         <button
-          onClick={() => setView("servers")}
+          onClick={() => {
+            setView("servers");
+            closeOnNarrow();
+          }}
           className={cn(
             "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition",
             view === "servers"
-              ? "bg-[var(--panel-2)]"
+              ? "bg-[var(--panel-2)] font-medium"
               : "hover:bg-[var(--panel-2)]",
           )}
         >
@@ -291,11 +361,14 @@ export function Sidebar() {
           </span>
         </button>
         <button
-          onClick={() => setView("skills")}
+          onClick={() => {
+            setView("skills");
+            closeOnNarrow();
+          }}
           className={cn(
             "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition",
             view === "skills"
-              ? "bg-[var(--panel-2)]"
+              ? "bg-[var(--panel-2)] font-medium"
               : "hover:bg-[var(--panel-2)]",
           )}
         >
@@ -303,11 +376,14 @@ export function Sidebar() {
           <span className="flex-1">Skills</span>
         </button>
         <button
-          onClick={() => setView("settings")}
+          onClick={() => {
+            setView("settings");
+            closeOnNarrow();
+          }}
           className={cn(
             "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition",
             view === "settings"
-              ? "bg-[var(--panel-2)]"
+              ? "bg-[var(--panel-2)] font-medium"
               : "hover:bg-[var(--panel-2)]",
           )}
         >
@@ -353,6 +429,7 @@ export function Sidebar() {
           This cannot be undone.
         </p>
       </Modal>
-    </aside>
+      </aside>
+    </>
   );
 }
