@@ -314,6 +314,7 @@ pub async fn stage_attachment_upload(state: &AppState, args: Value) -> Result<Va
         return Err("The file is larger than 25 MB.".into());
     }
     let name = safe_upload_name(params.name.as_deref().unwrap_or("file"));
+    drop(params);
     let slot = state.data_dir.join("uploads").join(mcp_chat_core::new_id());
     tokio::fs::create_dir_all(&slot)
         .await
@@ -322,6 +323,7 @@ pub async fn stage_attachment_upload(state: &AppState, args: Value) -> Result<Va
     tokio::fs::write(&temp, &bytes)
         .await
         .map_err(|error| error.to_string())?;
+    drop(bytes);
     let result =
         attachments::stage(&state.engine.attachments_dir, &[temp.display().to_string()]).await;
     let _ = tokio::fs::remove_dir_all(&slot).await;

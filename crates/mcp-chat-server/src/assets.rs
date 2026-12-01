@@ -19,7 +19,7 @@ pub async fn serve(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
     let requested = uri.path().trim_start_matches('/');
 
     if requested.is_empty() {
-        return index(root);
+        return index(root).await;
     }
 
     // Reject traversal before touching the filesystem. `canonicalize` below
@@ -38,7 +38,7 @@ pub async fn serve(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
         None => {
             // A path with no extension is an app route, not a missing asset.
             if candidate.extension().is_none() {
-                index(root)
+                index(root).await
             } else {
                 (StatusCode::NOT_FOUND, "Not found").into_response()
             }
@@ -59,9 +59,9 @@ async fn resolve(root: &Path, path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn index(root: &Path) -> Response {
+async fn index(root: &Path) -> Response {
     let path = root.join("index.html");
-    match std::fs::read(&path) {
+    match tokio::fs::read(&path).await {
         Ok(bytes) => {
             let mut response = Response::new(Body::from(bytes));
             response.headers_mut().insert(
@@ -90,11 +90,12 @@ fn index(root: &Path) -> Response {
 }
 
 async fn file_response(path: &Path) -> Response {
-    let Ok(bytes) = tokio::fs::read(path).await else {
+    let Ok(file) = tokio::fs::File::open(path).await else {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
     let mime = content_type(path);
-    let mut response = Response::new(Body::from(bytes));
+    let stream = tokio_util::io::ReaderStream::new(file);
+    let mut response = Response::new(Body::from_stream(stream));
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));

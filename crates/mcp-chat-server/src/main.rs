@@ -36,15 +36,30 @@ use crate::state::AppState;
 /// 6.7 MB of JSON. The default 2 MB limit would reject it.
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
 
-#[tokio::main]
-async fn main() {
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+fn main() {
     init_logging();
-    if let Err(error) = run().await {
-        // Before the port is bound there is no UI to show this in, so stderr is
-        // the only honest place.
-        eprintln!("jarvis-server: {error}");
-        std::process::exit(1);
-    }
+    let cpus = std::thread::available_parallelism().map_or(2, |count| count.get());
+    let workers = cpus.clamp(2, 3);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()
+        .unwrap_or_else(|error| {
+            eprintln!("jarvis-server: cannot start async runtime: {error}");
+            std::process::exit(1);
+        });
+    runtime.block_on(async {
+        if let Err(error) = run().await {
+            // Before the port is bound there is no UI to show this in, so stderr is
+            // the only honest place.
+            eprintln!("jarvis-server: {error}");
+            std::process::exit(1);
+        }
+    });
 }
 
 struct Config {

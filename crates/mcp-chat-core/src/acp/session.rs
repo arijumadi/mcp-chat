@@ -5,6 +5,7 @@
 //! uses a cloned connection handle, so the pump never needs to share
 //! `&mut ActiveSession` between a read and a command.
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -721,14 +722,16 @@ where
                 .await;
                 replayed.finish();
                 let mut held = None;
-                if replayed.messages() > 0 || !replayed.transcript.is_empty() {
+                let summary = replayed.summary();
+                let transcript: Vec<ReplayMessage> = replayed.transcript.into();
+                if replayed.messages() > 0 || !transcript.is_empty() {
                     // A load is the only case where Jarvis has no copy.
                     if importing {
-                        held = Some((replayed.transcript.clone(), replayed.truncated));
+                        held = Some((transcript.clone(), replayed.truncated));
                     }
                     let _ = events.send(AcpEvent::HistoryReplayed {
-                        messages: replayed.summary(),
-                        transcript: replayed.transcript,
+                        messages: summary,
+                        transcript,
                         truncated: replayed.truncated,
                         import: importing,
                     });
@@ -921,7 +924,7 @@ struct Replayed {
     tool_calls: usize,
     /// The user/assistant text, in order. Kept because a `Load` has no local
     /// copy: the whole point of attaching is a conversation Jarvis never saw.
-    transcript: Vec<ReplayMessage>,
+    transcript: VecDeque<ReplayMessage>,
     /// Set when the transcript hit [`REPLAY_TEXT_LIMIT`] and the rest was
     /// counted but not kept.
     truncated: bool,
@@ -959,16 +962,16 @@ impl Replayed {
         // last entry. Keeping only a trailing window matters here: `finish`
         // trims to the real budget from the end, and stopping at the collection
         // cap would discard exactly the turns that matter.
-        match self.transcript.last_mut() {
+        match self.transcript.back_mut() {
             Some(last) if last.role == role => last.text.push_str(text),
-            _ => self.transcript.push(ReplayMessage {
+            _ => self.transcript.push_back(ReplayMessage {
                 role: role.to_owned(),
                 text: text.to_owned(),
             }),
         }
         let mut total: usize = self.transcript.iter().map(|m| m.text.len()).sum();
         while total > REPLAY_COLLECT_CHARS && self.transcript.len() > 1 {
-            let dropped = self.transcript.remove(0).text.len();
+            let dropped = self.transcript.pop_front().map_or(0, |m| m.text.len());
             total -= dropped;
             self.truncated = true;
         }
@@ -987,12 +990,12 @@ impl Replayed {
         }
         self.truncated = true;
 
-        let mut kept: Vec<ReplayMessage> = Vec::new();
+        let mut kept: VecDeque<ReplayMessage> = VecDeque::new();
         let mut budget = REPLAY_KEEP_CHARS;
-        for message in self.transcript.iter().rev() {
+        for message in std::mem::take(&mut self.transcript).into_iter().rev() {
             let len = message.text.len();
             if len <= budget {
-                kept.push(message.clone());
+                kept.push_front(message);
                 budget -= len;
                 continue;
             }
@@ -1008,14 +1011,13 @@ impl Replayed {
                     .chars()
                     .skip(total_chars.saturating_sub(budget))
                     .collect();
-                kept.push(ReplayMessage {
-                    role: message.role.clone(),
+                kept.push_front(ReplayMessage {
+                    role: message.role,
                     text: tail,
                 });
             }
             break;
         }
-        kept.reverse();
         self.transcript = kept;
     }
 
@@ -1664,7 +1666,7 @@ mod tests {
         );
 
         // The last turn written must still be the last turn present.
-        let last = replayed.transcript.last().expect("something is kept");
+        let last = replayed.transcript.back().expect("something is kept");
         assert!(
             last.text.starts_with("0999"),
             "the newest turn must survive, got {:?}",

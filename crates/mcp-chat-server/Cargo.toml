@@ -28,3 +28,6 @@ url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mimalloc = "0.1"
