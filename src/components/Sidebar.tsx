@@ -139,7 +139,7 @@ export function Sidebar() {
                 setQuery(event.target.value);
                 if (!event.target.value) clearSearch();
               }}
-              placeholder="Search conversations"
+              placeholder="Search chats"
               aria-label="Search conversations"
               className={cn(
                 inputClass,

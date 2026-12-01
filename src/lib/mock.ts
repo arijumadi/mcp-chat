@@ -507,6 +507,19 @@ export function installMock(): void {
         }
         return null;
       }
+      case "set_conversation_model": {
+        const conversation = conversations.find(
+          (item) => item.id === args.conversationId,
+        );
+        if (conversation) {
+          conversation.providerId = String(args.providerId ?? "");
+          conversation.model = String(args.model ?? "");
+          conversation.updatedAt = now();
+        }
+        return null;
+      }
+      case "discard_staged_attachments":
+        return null;
       case "set_conversation_tools": {
         const conversation = conversations.find(
           (item) => item.id === args.conversationId,
@@ -905,6 +918,15 @@ export function installMock(): void {
         return null;
       case "open_external":
       case "open_data_dir":
+        return null;
+      case "list_acp_agents":
+      case "list_acp_presets":
+      case "list_acp_agents_for_chat":
+      case "get_agent_commands":
+      case "get_agent_config":
+      case "list_agent_sessions":
+        return [];
+      case "set_conversation_acp_agent":
         return null;
       default:
         throw new Error(`Mock bridge does not implement ${command}`);

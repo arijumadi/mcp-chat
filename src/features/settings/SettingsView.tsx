@@ -293,6 +293,7 @@ export function SettingsView() {
               <Button
                 size="sm"
                 variant="primary"
+                className="whitespace-nowrap"
                 icon={<Plus size={13} />}
                 onClick={() => {
                   setEditing(null);
@@ -1108,8 +1109,8 @@ function Section({
 }) {
   return (
     <section id={id} className="mb-8 last:mb-0">
-      <div className="mb-2.5 flex items-start justify-between gap-3">
-        <div>
+      <div className="mb-2.5 flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
           <h2 className="text-[14px] font-semibold tracking-[-0.01em]">{title}</h2>
           {description ? (
             <p className="mt-0.5 max-w-[560px] text-[11.5px]" style={{ color: "var(--muted)" }}>
@@ -1117,7 +1118,7 @@ function Section({
             </p>
           ) : null}
         </div>
-        {action}
+        {action ? <div className="shrink-0">{action}</div> : null}
       </div>
       {children}
     </section>
