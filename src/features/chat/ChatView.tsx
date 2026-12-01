@@ -84,11 +84,11 @@ export function ChatView() {
           {!sidebarOpen ? (
             <button
               onClick={toggleSidebar}
-              className="focus-ring rounded-lg p-1.5 transition hover:bg-[var(--panel-2)]"
+              className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-[var(--panel-2)] sm:h-7 sm:w-7"
               title="Open sidebar"
               aria-label="Open sidebar"
             >
-              <PanelLeft size={15} />
+              <PanelLeft size={16} />
             </button>
           ) : null}
           {conversation.parentId ? (
@@ -283,10 +283,10 @@ function EmptyChat({
         {!sidebarOpen ? (
           <button
             onClick={onToggleSidebar}
-            className="focus-ring rounded-lg p-1.5 transition hover:bg-[var(--panel-2)]"
+            className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-[var(--panel-2)] sm:h-7 sm:w-7"
             aria-label="Open sidebar"
           >
-            <PanelLeft size={15} />
+            <PanelLeft size={16} />
           </button>
         ) : null}
         <div className="ml-1 text-[12px] font-medium" style={{ color: "var(--muted)" }}>

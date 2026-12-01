@@ -69,11 +69,17 @@ test("changes the reasoning effort for a chat", async ({ page }) => {
 test("settings, MCP, and skills screens render", async ({ page }) => {
   await page.goto("/?mock=1");
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
+  // Opening Settings closes the sidebar on desktop for a clean full-width layout.
+  await expect(page.getByRole("complementary")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Providers" })).toBeVisible();
   await expect(page.getByText("Mock provider")).toBeVisible();
   await page.getByRole("tab", { name: "Data & About" }).click();
   await page.getByRole("button", { name: "Check for updates" }).click();
   await expect(page.getByText("You're up to date.")).toBeVisible();
+
+  // Returning to chat restores the sidebar on desktop.
+  await page.getByRole("button", { name: "Back to chat" }).click();
+  await expect(page.getByRole("complementary")).toBeVisible();
 
   await page.getByRole("complementary").getByRole("button", { name: "MCP servers" }).click();
   await expect(page.getByText("Mock MCP").first()).toBeVisible();
@@ -264,8 +270,10 @@ test("captures README screenshots", async ({ page }) => {
 
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Providers" })).toBeVisible();
+  await expect(page.getByRole("complementary")).toHaveCount(0);
   await page.screenshot({ path: "docs/screenshots/settings.png", fullPage: false });
 
+  await page.getByRole("button", { name: "Back to chat" }).click();
   await page.getByRole("complementary").getByRole("button", { name: "MCP servers" }).click();
   await page.getByRole("button", { name: "Show tools" }).click();
   await expect(page.getByText("Echo text back")).toBeVisible();
@@ -290,4 +298,20 @@ test("export picker filters and selects a conversation", async ({ page }) => {
 
   await expect(page.getByRole("listbox", { name: "Conversations" })).toHaveCount(0);
   await expect(picker).toContainText("Welcome to Jarvis");
+});
+
+test.describe("mobile sidebar drawer", () => {
+  test.use({ viewport: { width: 393, height: 852 } });
+
+  test("starts closed on phones, opens smoothly, and closes when picking a thread", async ({
+    page,
+  }) => {
+    await page.goto("/?mock=1");
+    await expect(page.getByRole("complementary")).toHaveCount(0);
+    await page.getByRole("button", { name: "Open sidebar" }).click();
+    await expect(page.getByRole("complementary")).toBeVisible();
+    await page.getByRole("complementary").getByText("Welcome to Jarvis").click();
+    await expect(page.getByText("What can you do with MCP tools?")).toBeVisible();
+    await expect(page.getByRole("complementary")).toHaveCount(0);
+  });
 });

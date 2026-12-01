@@ -143,6 +143,7 @@ export interface AppStore {
   deleteConversation: (id: string) => Promise<void>;
   setView: (view: View) => void;
   toggleSidebar: () => void;
+  setSidebarOpen: (open: boolean) => void;
   search: (query: string) => Promise<void>;
   clearSearch: () => void;
   respondApproval: (
@@ -174,6 +175,36 @@ let stopRequestedFor: string | null = null;
 let unsubscribe: (() => void) | null = null;
 let initializing = false;
 let ensuringConversation: Promise<string | null> | null = null;
+let restoreSidebarOnExitSettings = false;
+
+function isNarrowViewport(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 639px)").matches
+  );
+}
+
+function viewTransitionPatch(
+  nextView: View,
+  current: Pick<AppStore, "view" | "sidebarOpen">,
+): Partial<Pick<AppStore, "view" | "sidebarOpen">> {
+  if (nextView === "settings") {
+    if (current.view !== "settings") {
+      restoreSidebarOnExitSettings = !isNarrowViewport() && current.sidebarOpen;
+    }
+    return { view: "settings", sidebarOpen: false };
+  }
+  if (current.view === "settings" && restoreSidebarOnExitSettings) {
+    const shouldRestore = !isNarrowViewport();
+    restoreSidebarOnExitSettings = false;
+    return {
+      view: nextView,
+      ...(shouldRestore ? { sidebarOpen: true } : {}),
+    };
+  }
+  return { view: nextView };
+}
 
 function discardStaged(attachments: Attachment[]): void {
   if (attachments.length === 0) return;
@@ -209,7 +240,7 @@ export const useApp = create<AppStore>()((set, get) => ({
   updateProgress: null,
   updateError: null,
   view: "chat",
-  sidebarOpen: true,
+  sidebarOpen: !isNarrowViewport(),
   status: "idle",
   streamingMessageId: null,
   approvals: [],
@@ -459,12 +490,12 @@ export const useApp = create<AppStore>()((set, get) => ({
         return;
       }
     }
-    set({
+    set((state) => ({
       activeId: id,
       messages: [],
       messageHasMore: false,
       loadingOlder: false,
-      view: "chat",
+      ...viewTransitionPatch("chat", state),
       status: "idle",
       usage: null,
       step: null,
@@ -473,7 +504,7 @@ export const useApp = create<AppStore>()((set, get) => ({
       draft: "",
       pendingAttachments: [],
       contexts: [],
-    });
+    }));
     await get().reloadActive();
     const generating = await call<boolean>("is_generating", { conversationId: id }).catch(
       () => false,
@@ -529,7 +560,7 @@ export const useApp = create<AppStore>()((set, get) => ({
         pendingAttachments: [],
         contexts: [],
         draft: seed,
-        view: "chat",
+        ...viewTransitionPatch("chat", state),
         status: "idle",
         usage: null,
         step: null,
@@ -558,7 +589,7 @@ export const useApp = create<AppStore>()((set, get) => ({
           messages: [],
           messageHasMore: false,
           loadingOlder: false,
-          view: "chat",
+          ...viewTransitionPatch("chat", state),
           status: "idle",
           usage: null,
           step: null,
@@ -1147,11 +1178,17 @@ export const useApp = create<AppStore>()((set, get) => ({
   },
 
   setView(view) {
-    set({ view });
+    set((state) => viewTransitionPatch(view, state));
   },
 
   toggleSidebar() {
+    restoreSidebarOnExitSettings = false;
     set((state) => ({ sidebarOpen: !state.sidebarOpen }));
+  },
+
+  setSidebarOpen(open) {
+    restoreSidebarOnExitSettings = false;
+    set({ sidebarOpen: open });
   },
 
   async search(query) {

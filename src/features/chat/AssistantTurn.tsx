@@ -8,59 +8,81 @@ import { ToolCard } from "./ToolCard";
 import { ThoughtRow } from "./ThoughtRow";
 import { thoughtDuration } from "./activity";
 
-interface Flattened {
+interface WorkItem {
   part: Part;
   message: MessageWithParts;
-  index: number;
 }
 
-/**
- * Consecutive assistant messages, rendered as one turn.
- *
- * The transcript hands this a freshly built array on every store update, so the
- * default shallow comparison would never skip a render. Comparing the elements
- * is what works: the store only replaces the message that actually changed, so
- * a finished turn keeps its identity while the newest one streams.
- */
-export const AssistantTurn = memo(
-  function AssistantTurn({
-    messages,
-    canRetry,
-  }: {
-    messages: MessageWithParts[];
-    canRetry: boolean;
-  }) {
-  // Completed turns collapse to 1 summary line unless an error occurred.
+type TurnSegment =
+  | {
+      key: string;
+      kind: "prose";
+      parts: Part[];
+      streaming: boolean;
+    }
+  | {
+      key: string;
+      kind: "work";
+      items: WorkItem[];
+    };
+
+function buildSegments(messages: MessageWithParts[]): {
+  segments: TurnSegment[];
+  errorParts: Part[];
+} {
+  const segments: TurnSegment[] = [];
+  const errorParts: Part[] = [];
+
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (part.kind === "reasoning" || part.kind === "tool_call") {
+        const tail = segments[segments.length - 1];
+        if (tail?.kind === "work") {
+          tail.items.push({ part, message });
+        } else {
+          segments.push({
+            key: `work-${part.id}`,
+            kind: "work",
+            items: [{ part, message }],
+          });
+        }
+      } else if (part.kind === "text") {
+        if (!partText(part)) continue;
+        const tail = segments[segments.length - 1];
+        if (tail?.kind === "prose") {
+          tail.parts.push(part);
+          tail.streaming = tail.streaming || message.status === "streaming";
+        } else {
+          segments.push({
+            key: `prose-${part.id}`,
+            kind: "prose",
+            parts: [part],
+            streaming: message.status === "streaming",
+          });
+        }
+      } else if (part.kind === "error") {
+        errorParts.push(part);
+      }
+    }
+  }
+
+  return { segments, errorParts };
+}
+
+function WorkSegment({
+  items,
+  isLastSegment,
+  streamingTail,
+}: {
+  items: WorkItem[];
+  isLastSegment: boolean;
+  streamingTail: MessageWithParts | undefined;
+}) {
+  // Completed activity collapses to 1 summary line unless an error occurred.
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const listId = useId();
-  const last = messages[messages.length - 1];
 
-  const flattened: Flattened[] = messages.flatMap((message) =>
-    message.parts.map((part) => ({ part, message, index: 0 })),
-  );
-  flattened.forEach((item, index) => {
-    item.index = index;
-  });
-
-  const lastTool = flattened.reduce(
-    (found, item, index) => (item.part.kind === "tool_call" ? index : found),
-    -1,
-  );
-
-  const finalParts = flattened
-    .filter((item) => {
-      if (item.part.kind === "error") return true;
-      if (item.part.kind !== "text") return false;
-      return lastTool === -1 || item.index > lastTool;
-    })
-    .map((item) => item.part);
-
-  const work = flattened.filter(
-    (item) =>
-      item.part.kind === "reasoning" || item.part.kind === "tool_call",
-  );
-
-  const toolCount = flattened.reduce((count, item) => {
+  const toolCount = items.reduce((count, item) => {
     if (item.part.kind !== "tool_call") return count;
     const payload = parsePayload(item.part);
     const name = payload.name;
@@ -74,10 +96,8 @@ export const AssistantTurn = memo(
     }
     return count + 1;
   }, 0);
-  const thoughtCount = flattened.filter(
-    (item) => item.part.kind === "reasoning",
-  ).length;
-  const toolCalls = flattened
+  const thoughtCount = items.filter((item) => item.part.kind === "reasoning").length;
+  const toolCalls = items
     .filter((item) => item.part.kind === "tool_call")
     .map((item) => parsePayload(item.part));
   const failedCount = toolCalls.filter((payload) =>
@@ -98,8 +118,8 @@ export const AssistantTurn = memo(
       : 0;
 
   const running =
-    messages.some((message) => message.status === "streaming") ||
-    flattened.some((item) => {
+    (isLastSegment && Boolean(streamingTail)) ||
+    items.some((item) => {
       if (item.part.kind !== "tool_call") return false;
       const payload = parsePayload(item.part);
       return (
@@ -108,14 +128,12 @@ export const AssistantTurn = memo(
       );
     });
 
-  const hasError =
-    messages.some((message) => message.status === "error") ||
-    flattened.some((item) => {
-      if (item.part.kind !== "tool_call") return false;
-      return ["error", "aborted"].includes(
-        String(parsePayload(item.part).state ?? ""),
-      );
-    });
+  const hasError = items.some((item) => {
+    if (item.part.kind !== "tool_call") return false;
+    return ["error", "aborted"].includes(
+      String(parsePayload(item.part).state ?? ""),
+    );
+  });
 
   const prevRunning = useRef(running);
   useEffect(() => {
@@ -128,8 +146,6 @@ export const AssistantTurn = memo(
   }, [running, hasError]);
 
   const open = manualOpen ?? (running || hasError);
-  if (!last) return null;
-
   const summary =
     toolCount > 0
       ? `Used ${toolCount} tool${toolCount === 1 ? "" : "s"}${
@@ -138,15 +154,14 @@ export const AssistantTurn = memo(
       : thoughtCount > 0
         ? `${thoughtCount} thought${thoughtCount === 1 ? "" : "s"}`
         : "Activity";
-  const streamingMessage = [...messages]
-    .reverse()
-    .find((message) => message.status === "streaming");
-  const activeKind = streamingMessage?.parts.at(-1)?.kind;
+  const activeKind = streamingTail?.parts.at(-1)?.kind;
   const thinking =
-    Boolean(streamingMessage) && (!activeKind || activeKind === "reasoning");
+    isLastSegment &&
+    Boolean(streamingTail) &&
+    (!activeKind || activeKind === "reasoning");
 
   return (
-    <div className="animate-in py-(--turn-py)">
+    <div>
       <button
         type="button"
         onClick={() => setManualOpen(!open)}
@@ -205,7 +220,7 @@ export const AssistantTurn = memo(
           className="mt-0.5 mb-2 ml-2 border-l pl-2.5"
           style={{ borderColor: "var(--border)" }}
         >
-          {work.map((item) =>
+          {items.map((item) =>
             item.part.kind === "reasoning" ? (
               <ThoughtRow
                 key={item.part.id}
@@ -219,17 +234,89 @@ export const AssistantTurn = memo(
           )}
         </div>
       ) : null}
-
-      {finalParts.length > 0 || last.status === "error" ? (
-        <MessageItem
-          message={last}
-          partsOverride={finalParts}
-          canRetry={canRetry}
-          hideThinking
-        />
-      ) : null}
     </div>
   );
+}
+
+/**
+ * Consecutive assistant messages, rendered as one turn.
+ *
+ * Prose segments (`text`) stay visible in chronological order around collapsible
+ * `work` segments (`reasoning` + `tool_call`), so text streamed before or
+ * between tool calls never vanishes when tools run or collapse.
+ */
+export const AssistantTurn = memo(
+  function AssistantTurn({
+    messages,
+    canRetry,
+  }: {
+    messages: MessageWithParts[];
+    canRetry: boolean;
+  }) {
+    const last = messages[messages.length - 1];
+    if (!last) return null;
+
+    const { segments, errorParts } = buildSegments(messages);
+    const streamingTail = [...messages]
+      .reverse()
+      .find((message) => message.status === "streaming");
+    const lastSegment = segments[segments.length - 1];
+    const attachErrorsToLastProse = lastSegment?.kind === "prose";
+    const needsTrailingStatusItem =
+      !attachErrorsToLastProse &&
+      (errorParts.length > 0 ||
+        last.status === "error" ||
+        last.status === "interrupted");
+
+    return (
+      <div className="animate-in py-(--turn-py)">
+        {segments.map((segment, index) => {
+          const isLast = index === segments.length - 1;
+          if (segment.kind === "work") {
+            return (
+              <WorkSegment
+                key={segment.key}
+                items={segment.items}
+                isLastSegment={isLast}
+                streamingTail={streamingTail}
+              />
+            );
+          }
+
+          const isFinalProse = isLast && attachErrorsToLastProse;
+          const partsOverride = isFinalProse
+            ? [...segment.parts, ...errorParts]
+            : segment.parts;
+          const syntheticMessage = isFinalProse
+            ? last
+            : {
+                ...last,
+                id: `${last.id}-${segment.key}`,
+                status: segment.streaming ? "streaming" : "completed",
+                error: null,
+              };
+
+          return (
+            <MessageItem
+              key={segment.key}
+              message={syntheticMessage}
+              partsOverride={partsOverride}
+              canRetry={isFinalProse && canRetry}
+              hideThinking
+            />
+          );
+        })}
+
+        {needsTrailingStatusItem ? (
+          <MessageItem
+            message={last}
+            partsOverride={errorParts}
+            canRetry={canRetry}
+            hideThinking
+          />
+        ) : null}
+      </div>
+    );
   },
   // Shallow array comparison: same length, same message objects in the same
   // order. The store never mutates a message in place, it replaces it.

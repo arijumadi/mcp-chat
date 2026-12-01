@@ -56,7 +56,7 @@ export default function App() {
           <span className="font-mono">{bootError}</span>
         </div>
       ) : null}
-      {sidebarOpen ? <Sidebar /> : null}
+      <Sidebar open={sidebarOpen} />
       <main className="flex min-w-0 flex-1 flex-col">
         {view === "chat" ? (
           <ChatView />

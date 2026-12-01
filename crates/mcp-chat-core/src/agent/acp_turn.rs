@@ -184,19 +184,92 @@ pub async fn ensure_session_at(
     Ok(active)
 }
 
+struct SegmentBuffer {
+    kind: &'static str,
+    part_id: Option<String>,
+    text: String,
+    dirty: bool,
+    /// When the accumulated text was last written to SQLite. Writing on every
+    /// chunk costs a synchronous disk write per token; the built-in runner
+    /// already batches at 250ms and this path did not.
+    last_flush: std::time::Instant,
+}
+
+impl SegmentBuffer {
+    fn new(kind: &'static str) -> Self {
+        Self {
+            kind,
+            part_id: None,
+            text: String::new(),
+            dirty: false,
+            last_flush: std::time::Instant::now(),
+        }
+    }
+
+    async fn append(
+        &mut self,
+        engine: &ChatEngine,
+        conversation_id: &str,
+        message_id: &str,
+        chunk: &str,
+    ) {
+        if self.part_id.is_none() {
+            let payload = if self.kind == "reasoning" {
+                PartPayload::Reasoning {
+                    text: String::new(),
+                }
+            } else {
+                PartPayload::Text {
+                    text: String::new(),
+                }
+            };
+            let part =
+                messages::append_part(&engine.db.pool, message_id, self.kind, &payload).await;
+            self.part_id = part.ok().map(|part| part.id);
+        }
+        let Some(part_id) = self.part_id.clone() else {
+            return;
+        };
+        self.text.push_str(chunk);
+        self.dirty = true;
+        let _ = engine.events.send(CoreEvent::Delta {
+            conversation_id: conversation_id.to_owned(),
+            message_id: message_id.to_owned(),
+            part_id,
+            delta_type: self.kind.to_owned(),
+            text: chunk.to_owned(),
+        });
+        if self.last_flush.elapsed() >= std::time::Duration::from_millis(250) {
+            self.flush(engine).await;
+        }
+    }
+
+    async fn flush(&mut self, engine: &ChatEngine) {
+        if !self.dirty {
+            return;
+        }
+        if let Some(part_id) = &self.part_id {
+            let _ = messages::update_part_text(&engine.db.pool, part_id, &self.text).await;
+        }
+        self.dirty = false;
+        self.last_flush = std::time::Instant::now();
+    }
+
+    async fn seal(&mut self, engine: &ChatEngine) {
+        self.flush(engine).await;
+        self.part_id = None;
+        self.text.clear();
+        self.dirty = false;
+    }
+}
+
 struct TurnRun<'a> {
     engine: &'a ChatEngine,
     child_id: &'a str,
     events: mpsc::UnboundedReceiver<AcpEvent>,
     message_id: Option<String>,
-    text: String,
-    reasoning: String,
-    text_part: Option<String>,
-    reasoning_part: Option<String>,
-    /// When the accumulated text was last written to SQLite. Writing on every
-    /// chunk costs a synchronous disk write per token; the built-in runner
-    /// already batches at 250ms and this path did not.
-    last_flush: std::time::Instant,
+    text: SegmentBuffer,
+    reasoning: SegmentBuffer,
     tools: HashMap<String, String>,
     failure: Option<String>,
     /// The user stopped this turn, so the transcript is incomplete on purpose.
@@ -216,11 +289,8 @@ async fn stream_turn(
         child_id,
         events,
         message_id: None,
-        text: String::new(),
-        reasoning: String::new(),
-        text_part: None,
-        reasoning_part: None,
-        last_flush: std::time::Instant::now(),
+        text: SegmentBuffer::new("text"),
+        reasoning: SegmentBuffer::new("reasoning"),
         tools: HashMap::new(),
         failure: None,
         cancelled: false,
@@ -352,43 +422,9 @@ impl TurnRun<'_> {
         let Some(message_id) = self.message().await else {
             return;
         };
-        if self.text_part.is_none() {
-            let part = messages::append_part(
-                &self.engine.db.pool,
-                &message_id,
-                "text",
-                &PartPayload::Text {
-                    text: String::new(),
-                },
-            )
+        self.text
+            .append(self.engine, self.child_id, &message_id, chunk)
             .await;
-            self.text_part = part.ok().map(|part| part.id);
-        }
-        let Some(part_id) = self.text_part.clone() else {
-            return;
-        };
-        self.text.push_str(chunk);
-        let _ = self.engine.events.send(CoreEvent::Delta {
-            conversation_id: self.child_id.to_owned(),
-            message_id,
-            part_id: part_id.clone(),
-            delta_type: "text".into(),
-            text: chunk.to_owned(),
-        });
-        self.flush_if_due(&part_id).await;
-    }
-
-    /// Persist the accumulated text at most every 250ms.
-    ///
-    /// The stream does not wait for this: deltas already went out on the event
-    /// bus. This only decides how often the transcript is durable, which is what
-    /// a reload or a second client reads.
-    async fn flush_if_due(&mut self, part_id: &str) {
-        if self.last_flush.elapsed() < std::time::Duration::from_millis(250) {
-            return;
-        }
-        self.last_flush = std::time::Instant::now();
-        let _ = messages::update_part_text(&self.engine.db.pool, part_id, &self.text).await;
     }
 
     async fn append_reasoning(&mut self, chunk: &str) {
@@ -398,34 +434,9 @@ impl TurnRun<'_> {
         let Some(message_id) = self.message().await else {
             return;
         };
-        if self.reasoning_part.is_none() {
-            let part = messages::append_part(
-                &self.engine.db.pool,
-                &message_id,
-                "reasoning",
-                &PartPayload::Reasoning {
-                    text: String::new(),
-                },
-            )
+        self.reasoning
+            .append(self.engine, self.child_id, &message_id, chunk)
             .await;
-            self.reasoning_part = part.ok().map(|part| part.id);
-        }
-        let Some(part_id) = self.reasoning_part.clone() else {
-            return;
-        };
-        self.reasoning.push_str(chunk);
-        let _ = self.engine.events.send(CoreEvent::Delta {
-            conversation_id: self.child_id.to_owned(),
-            message_id,
-            part_id: part_id.clone(),
-            delta_type: "reasoning".into(),
-            text: chunk.to_owned(),
-        });
-        if self.last_flush.elapsed() >= std::time::Duration::from_millis(250) {
-            self.last_flush = std::time::Instant::now();
-            let _ =
-                messages::update_part_text(&self.engine.db.pool, &part_id, &self.reasoning).await;
-        }
     }
 
     async fn upsert_tool(
@@ -448,9 +459,10 @@ impl TurnRun<'_> {
         };
 
         if !self.tools.contains_key(call_id) {
-            // A tool call ends the current segment, so the report is only the
-            // text that follows the last tool call.
-            self.text_part = None;
+            // A tool call ends the current prose/reasoning segment; flush buffered
+            // chunks to SQLite before opening a new segment after the tool.
+            self.text.seal(self.engine).await;
+            self.reasoning.seal(self.engine).await;
         }
         if let Some(part_id) = self.tools.get(call_id).cloned() {
             let Ok(part) = messages::get_part(&self.engine.db.pool, &part_id).await else {
@@ -512,18 +524,8 @@ impl TurnRun<'_> {
     async fn finish(&mut self) {
         // Flush what the 250ms batch might still be holding, so the last words
         // of a turn survive a reload.
-        if let Some(part_id) = self.text_part.clone() {
-            if !self.text.is_empty() {
-                let _ =
-                    messages::update_part_text(&self.engine.db.pool, &part_id, &self.text).await;
-            }
-        }
-        if let Some(part_id) = self.reasoning_part.clone() {
-            if !self.reasoning.is_empty() {
-                let _ = messages::update_part_text(&self.engine.db.pool, &part_id, &self.reasoning)
-                    .await;
-            }
-        }
+        self.text.flush(self.engine).await;
+        self.reasoning.flush(self.engine).await;
         // A failure that happens before the agent emits anything leaves no
         // assistant message behind. Without this the chat keeps only the user
         // message and the run looks like it silently did nothing — which is
@@ -859,5 +861,52 @@ mod tests {
         let (state, report) = report_from_history(&history);
         assert_eq!(state, "completed");
         assert_eq!(report, "new");
+    }
+
+    #[tokio::test]
+    async fn pre_tool_text_is_flushed_and_separated_when_a_tool_starts() {
+        let db = crate::db::Db::open_memory().await.unwrap();
+        let secrets = Arc::new(crate::secrets::MemoryStore::default());
+        let mcp = Arc::new(crate::mcp::McpManager::new(db.clone(), secrets.clone()));
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = ChatEngine::new(
+            db.clone(),
+            secrets,
+            mcp,
+            tmp.path().join("tool-output"),
+            tmp.path().join("attachments"),
+        );
+        let conversation = conversations::create(&db.pool, "ACP test", None, None)
+            .await
+            .unwrap();
+        let (_tx, rx) = mpsc::unbounded_channel();
+        let mut run = TurnRun {
+            engine: &engine,
+            child_id: &conversation.id,
+            events: rx,
+            message_id: None,
+            text: SegmentBuffer::new("text"),
+            reasoning: SegmentBuffer::new("reasoning"),
+            tools: HashMap::new(),
+            failure: None,
+            cancelled: false,
+        };
+
+        run.append_text("Checking files first.").await;
+        run.upsert_tool("c1", "Read", Some("read".into()), "in_progress", None)
+            .await;
+        run.append_text("All good.").await;
+        run.finish().await;
+
+        let message_id = run.message_id.unwrap();
+        let parts = messages::parts_for_message(&db.pool, &message_id)
+            .await
+            .unwrap();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].kind, "text");
+        assert_eq!(parts[0].payload()["text"], "Checking files first.");
+        assert_eq!(parts[1].kind, "tool_call");
+        assert_eq!(parts[2].kind, "text");
+        assert_eq!(parts[2].payload()["text"], "All good.");
     }
 }

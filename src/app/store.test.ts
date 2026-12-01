@@ -542,4 +542,23 @@ describe("transcript event reducer", () => {
       expect.objectContaining({ conversationId: "c-new", text: "First direct message" }),
     );
   });
+
+  it("closes the sidebar when opening settings and restores it on desktop return", () => {
+    useApp.setState({ view: "chat", sidebarOpen: true });
+
+    get().setView("settings");
+    expect(get().view).toBe("settings");
+    expect(get().sidebarOpen).toBe(false);
+
+    get().setView("chat");
+    expect(get().view).toBe("chat");
+    expect(get().sidebarOpen).toBe(true);
+
+    // If the user closed the sidebar manually before opening settings, keep it closed.
+    get().setSidebarOpen(false);
+    get().setView("settings");
+    expect(get().sidebarOpen).toBe(false);
+    get().setView("chat");
+    expect(get().sidebarOpen).toBe(false);
+  });
 });

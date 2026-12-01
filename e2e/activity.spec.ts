@@ -1,14 +1,20 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+async function expandDemoWork(page: Page) {
+  for (const pattern of [/^\d+ thought/, /^Used \d+ tool/]) {
+    const button = page.getByRole("button", { name: pattern }).first();
+    if ((await button.getAttribute("aria-expanded")) === "false") {
+      await button.click();
+    }
+  }
+}
+
 async function openDemo(page: Page, expand = true) {
   await page.goto("/?mock=1");
   await page.getByText("Welcome to Jarvis").first().click();
   await expect(page.getByText("What can you do with MCP tools?")).toBeVisible();
   if (expand) {
-    const summary = page.getByRole("button", { name: /^Used \d+ tool/ }).first();
-    if ((await summary.getAttribute("aria-expanded")) === "false") {
-      await summary.click();
-    }
+    await expandDemoWork(page);
   }
 }
 
@@ -20,11 +26,17 @@ const editRow = (page: Page) => page.getByRole("button", { name: /Edit\s+src\/ap
 test("rows are compact and collapsed by default", async ({ page }) => {
   await openDemo(page, false);
 
-  // Completed turns start collapsed to one summary row, and reveal compact rows when opened.
+  // Completed turns start collapsed to summary rows, while keeping pre-tool text visible.
+  await expect(
+    page.getByText("I can call tools exposed by remote MCP servers."),
+  ).toBeVisible();
+  const thoughts = page.getByRole("button", { name: /^\d+ thought/ }).first();
   const summary = page.getByRole("button", { name: /^Used \d+ tool/ }).first();
+  await expect(thoughts).toHaveAttribute("aria-expanded", "false");
   await expect(summary).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("button", { name: /Mock MCP\/echo/ })).toHaveCount(0);
-  await summary.click();
+  await expandDemoWork(page);
+  await expect(thoughts).toHaveAttribute("aria-expanded", "true");
   await expect(summary).toHaveAttribute("aria-expanded", "true");
 
   // Inside the expanded turn, every thought and tool is visible as one compact row.
@@ -155,9 +167,11 @@ test("rows return to collapsed after a reload, and the diff opens again in one c
   await page.reload();
   await page.getByText("Welcome to Jarvis").first().click();
   await expect(page.getByText("What can you do with MCP tools?")).toBeVisible();
+  const reloadedThoughts = page.getByRole("button", { name: /^\d+ thought/ }).first();
   const reloadedSummary = page.getByRole("button", { name: /^Used \d+ tool/ }).first();
+  await expect(reloadedThoughts).toHaveAttribute("aria-expanded", "false");
   await expect(reloadedSummary).toHaveAttribute("aria-expanded", "false");
-  await reloadedSummary.click();
+  await expandDemoWork(page);
   await expect(thoughtRow(page)).toHaveAttribute("aria-expanded", "false");
   await expect(editRow(page)).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".diff-line")).toHaveCount(0);

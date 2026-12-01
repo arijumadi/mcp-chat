@@ -17,7 +17,7 @@ async function openAppearance(page: Page) {
 }
 
 async function backToDemo(page: Page) {
-  await page.getByText("Welcome to Jarvis").first().click();
+  await page.getByRole("button", { name: "Back to chat" }).click();
   await expect(page.getByText("What can you do with MCP tools?")).toBeVisible();
   const summary = page.getByRole("button", { name: /^Used \d+ tool/ }).first();
   if ((await summary.getAttribute("aria-expanded")) === "false") {

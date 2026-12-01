@@ -102,7 +102,8 @@ test("nothing is sent when the setting is off", async ({ page }) => {
   await page.getByRole("complementary").getByRole("button", { name: "Settings" }).click();
   await page.getByRole("tab", { name: "Notifications" }).click();
   await page.getByRole("checkbox", { name: /Notify me when I am away/ }).uncheck();
-  await page.getByText("Welcome to Jarvis").first().click();
+  await page.getByRole("button", { name: "Back to chat" }).click();
+  await expect(page.getByText("What can you do with MCP tools?")).toBeVisible();
   const composer = page.getByRole("textbox", { name: "Message" });
   await composer.fill("hello");
   await composer.press("Enter");

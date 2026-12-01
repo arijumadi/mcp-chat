@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type TouchEvent } from "react";
 import {
   Lock,
   MessageSquare,
@@ -20,7 +20,7 @@ import { cn } from "@/lib/cn";
 import { groupConversations } from "@/lib/format";
 import { inputClass } from "@/components/ui";
 
-export function Sidebar() {
+export function Sidebar({ open = true }: { open?: boolean }) {
   const conversations = useApp((state) => state.conversations);
   const hasMoreConversations = useApp((state) => state.conversationHasMore);
   const loadMoreConversations = useApp((state) => state.loadMoreConversations);
@@ -30,12 +30,13 @@ export function Sidebar() {
   const newChat = useApp((state) => state.newChat);
   const setView = useApp((state) => state.setView);
   const toggleSidebar = useApp((state) => state.toggleSidebar);
+  const setSidebarOpen = useApp((state) => state.setSidebarOpen);
   // The overlay covers the chat on a phone, so picking something must close it.
   // `matchMedia` is read at the moment of the click, not at mount, so rotating
   // or resizing does not leave a stale value.
   const closeOnNarrow = () => {
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches) {
-      toggleSidebar();
+      setSidebarOpen(false);
     }
   };
   const renameConversation = useApp((state) => state.renameConversation);
@@ -51,6 +52,8 @@ export function Sidebar() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [dragX, setDragX] = useState<number | null>(null);
+  const touchStart = useRef<{ x: number; y: number; time: number; locked?: "h" | "v" } | null>(null);
   const timer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -64,17 +67,51 @@ export function Sidebar() {
   }, [query, search]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!open || typeof window === "undefined") return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (editingId || deleting) return;
       if (window.matchMedia("(max-width: 639px)").matches) {
-        toggleSidebar();
+        setSidebarOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editingId, deleting, toggleSidebar]);
+  }, [open, editingId, deleting, setSidebarOpen]);
+
+  const onTouchStart = (event: TouchEvent<HTMLElement>) => {
+    if (!open || event.touches.length !== 1) return;
+    if (!window.matchMedia("(max-width: 639px)").matches) return;
+    const touch = event.touches[0]!;
+    touchStart.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const onTouchMove = (event: TouchEvent<HTMLElement>) => {
+    const start = touchStart.current;
+    if (!start || event.touches.length !== 1) return;
+    const touch = event.touches[0]!;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (!start.locked) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      start.locked = Math.abs(dx) > Math.abs(dy) * 1.2 ? "h" : "v";
+    }
+    if (start.locked === "h" && dx < 0) {
+      setDragX(dx);
+    }
+  };
+
+  const onTouchEnd = () => {
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (dragX === null) return;
+    const elapsed = Math.max(1, Date.now() - (start?.time ?? Date.now()));
+    const velocity = -dragX / elapsed;
+    if (dragX < -72 || velocity > 0.35) {
+      setSidebarOpen(false);
+    }
+    setDragX(null);
+  };
 
   const groups = groupConversations(conversations);
   const modHint =
@@ -83,18 +120,46 @@ export function Sidebar() {
       : "Ctrl K";
 
   return (
-    <>
+    <div
+      className={cn(
+        "sidebar-shell sm:relative sm:h-full sm:shrink-0 sm:overflow-hidden",
+        open ? "sm:w-[260px]" : "sm:w-0",
+      )}
+      aria-hidden={!open}
+      inert={!open}
+    >
       <button
         type="button"
-        onClick={toggleSidebar}
+        onClick={() => setSidebarOpen(false)}
         aria-label="Close sidebar"
-        className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] sm:hidden"
+        tabIndex={open ? 0 : -1}
+        className={cn(
+          "sidebar-backdrop fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] sm:hidden",
+          open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
+        )}
       />
-      {/* On a phone the sidebar is an overlay rather than a column: at 260px it
-          took two thirds of a 393px screen and left the chat unusable. */}
+      {/* On a phone the sidebar is an overlay drawer with touch swipe-to-close;
+          on desktop it stays flush inside `.sidebar-shell` without layout jank. */}
       <aside
-        className="fixed inset-y-0 left-0 z-40 flex h-full w-[260px] max-w-[85vw] shrink-0 flex-col border-r overscroll-contain shadow-2xl sm:static sm:z-auto sm:max-w-none sm:shadow-none"
-        style={{ background: "var(--panel)", borderColor: "var(--border)" }}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={() => {
+          touchStart.current = null;
+          setDragX(null);
+        }}
+        className={cn(
+          "sidebar-panel fixed inset-y-0 left-0 z-40 flex h-full w-[min(84vw,296px)] shrink-0 flex-col rounded-r-2xl border-r overscroll-contain shadow-2xl sm:static sm:z-auto sm:w-[260px] sm:rounded-none sm:shadow-none",
+          open
+            ? "translate-x-0 opacity-100"
+            : "pointer-events-none -translate-x-full opacity-0 sm:-translate-x-3",
+        )}
+        style={{
+          background: "var(--panel)",
+          borderColor: "var(--border)",
+          transform: dragX !== null ? `translate3d(${dragX}px, 0, 0)` : undefined,
+          transition: dragX !== null ? "none" : undefined,
+        }}
       >
         <div className="flex h-12 items-center gap-2 border-b px-3" style={{ borderColor: "var(--border)" }}>
           <Logo size={26} />
@@ -232,13 +297,20 @@ export function Sidebar() {
                   <div
                     key={conversation.id}
                     className={cn(
-                      "group relative mb-0.5 flex items-center rounded-lg transition",
-                      active ? "bg-[var(--panel-2)]" : "hover:bg-[var(--panel-2)]",
+                      "group relative mb-0.5 flex items-center rounded-lg transition-colors duration-150",
+                      active ? "bg-[var(--panel-2)] font-medium shadow-2xs" : "hover:bg-[var(--panel-2)]/75",
                     )}
                   >
+                    {active ? (
+                      <span
+                        className="absolute top-1/2 left-1 h-4 w-[3px] -translate-y-1/2 rounded-full"
+                        style={{ background: "var(--accent)" }}
+                        aria-hidden="true"
+                      />
+                    ) : null}
                     <MessageSquare
                       size={13}
-                      className="ml-2 shrink-0"
+                      className="ml-2.5 shrink-0"
                       style={{ color: active ? "var(--accent)" : "var(--faint)" }}
                     />
                     {editing ? (
@@ -260,7 +332,7 @@ export function Sidebar() {
                             setEditingId(null);
                           }
                         }}
-                        className="min-w-0 flex-1 bg-transparent px-1.5 py-2 text-[12.5px] outline-none"
+                        className="min-w-0 flex-1 bg-transparent px-1.5 py-2.5 text-[12.5px] outline-none sm:py-2"
                       />
                     ) : (
                       <button
@@ -272,7 +344,7 @@ export function Sidebar() {
                           setEditingId(conversation.id);
                           setDraft(conversation.title);
                         }}
-                        className="focus-ring min-w-0 flex-1 truncate py-2 pr-2.5 pl-1.5 text-left text-[12.5px]"
+                        className="focus-ring min-w-0 flex-1 truncate py-2.5 pr-2.5 pl-1.5 text-left text-[12.5px] sm:py-2"
                         title={conversation.title}
                       >
                         {conversation.title}
@@ -280,7 +352,7 @@ export function Sidebar() {
                     )}
                     <div
                       className={cn(
-                        "absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-r-lg pr-1 pl-6 transition-opacity",
+                        "sidebar-row-actions absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-r-lg pr-1 pl-6 transition-opacity duration-150",
                         active
                           ? "bg-gradient-to-l from-[var(--panel-2)] via-[var(--panel-2)] to-transparent"
                           : "bg-gradient-to-l from-[var(--panel)] via-[var(--panel)] to-transparent group-hover:from-[var(--panel-2)] group-hover:via-[var(--panel-2)]",
@@ -291,7 +363,7 @@ export function Sidebar() {
                     >
                       <button
                         onClick={() => setDeleting(conversation.id)}
-                        className="focus-ring max-w-0 overflow-hidden rounded p-1 opacity-0 transition-all group-hover:max-w-7 group-hover:opacity-100 group-focus-within:max-w-7 group-focus-within:opacity-100 focus-visible:max-w-7 focus-visible:opacity-100 hover:text-[var(--danger)]"
+                        className="sidebar-row-delete focus-ring max-w-0 overflow-hidden rounded p-1.5 opacity-0 transition-all group-hover:max-w-8 group-hover:opacity-100 group-focus-within:max-w-8 group-focus-within:opacity-100 focus-visible:max-w-8 focus-visible:opacity-100 hover:text-[var(--danger)] sm:p-1"
                         title="Delete conversation"
                         aria-label="Delete conversation"
                       >
@@ -304,7 +376,7 @@ export function Sidebar() {
                             !conversation.pinned,
                           )
                         }
-                        className="focus-ring rounded p-1 transition hover:bg-[var(--panel)]"
+                        className="focus-ring rounded p-1.5 transition hover:bg-[var(--panel)] sm:p-1"
                         style={{
                           color: conversation.pinned ? "var(--accent)" : undefined,
                         }}
@@ -339,7 +411,7 @@ export function Sidebar() {
       </div>
 
       <div
-        className="border-t px-2 py-2"
+        className="border-t px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         style={{ borderColor: "var(--border)" }}
       >
         <button
@@ -348,10 +420,10 @@ export function Sidebar() {
             closeOnNarrow();
           }}
           className={cn(
-            "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition",
+            "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-[12.5px] transition-colors duration-150 sm:py-2",
             view === "servers"
               ? "bg-[var(--panel-2)] font-medium"
-              : "hover:bg-[var(--panel-2)]",
+              : "hover:bg-[var(--panel-2)]/75",
           )}
         >
           <Plug size={14} />
@@ -366,10 +438,10 @@ export function Sidebar() {
             closeOnNarrow();
           }}
           className={cn(
-            "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition",
+            "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-[12.5px] transition-colors duration-150 sm:py-2",
             view === "skills"
               ? "bg-[var(--panel-2)] font-medium"
-              : "hover:bg-[var(--panel-2)]",
+              : "hover:bg-[var(--panel-2)]/75",
           )}
         >
           <Workflow size={14} />
@@ -381,10 +453,10 @@ export function Sidebar() {
             closeOnNarrow();
           }}
           className={cn(
-            "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition",
+            "focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-[12.5px] transition-colors duration-150 sm:py-2",
             view === "settings"
               ? "bg-[var(--panel-2)] font-medium"
-              : "hover:bg-[var(--panel-2)]",
+              : "hover:bg-[var(--panel-2)]/75",
           )}
         >
           <Settings size={14} />
@@ -430,6 +502,6 @@ export function Sidebar() {
         </p>
       </Modal>
       </aside>
-    </>
+    </div>
   );
 }

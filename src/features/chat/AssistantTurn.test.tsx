@@ -38,11 +38,11 @@ afterEach(() => {
 });
 
 describe("AssistantTurn", () => {
-  it("collapses completed activity to one summary row by default and expands on click", () => {
+  it("collapses completed activity to one summary row by default and keeps pre-tool text visible", () => {
     const messages = [
       assistant("m1", [
-        part("p1", "reasoning", { text: "think one" }),
         part("p1-note", "text", { text: "A pre-tool narration." }),
+        part("p1", "reasoning", { text: "think one" }),
         part("p2", "tool_call", {
           callId: "call1",
           name: "echo",
@@ -66,10 +66,12 @@ describe("AssistantTurn", () => {
 
     render(<AssistantTurn messages={messages} canRetry={false} />);
 
-    // Completed turns collapse to one summary header while keeping the final answer visible.
+    // Completed turns collapse consecutive tools/thoughts to one summary header,
+    // while both pre-tool text and the final answer remain visible in order.
     const summary = screen.getByRole("button", { name: /Used 2 tools/ });
     expect(summary).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /echo/ })).not.toBeInTheDocument();
+    expect(screen.getByText("A pre-tool narration.")).toBeInTheDocument();
     expect(screen.getByText("Final answer is here.")).toBeInTheDocument();
 
     fireEvent.click(summary);
@@ -82,7 +84,51 @@ describe("AssistantTurn", () => {
     expect(screen.queryByText("think one")).not.toBeInTheDocument();
     expect(screen.queryByText("think two")).not.toBeInTheDocument();
     expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
-    expect(screen.queryByText("A pre-tool narration.")).not.toBeInTheDocument();
+  });
+
+  it("keeps streamed text visible even when a tool call runs afterwards with no follow-up text", () => {
+    const streaming = [
+      assistant(
+        "m1",
+        [
+          part("p1", "text", { text: "Here is my analysis before saving." }),
+          part("p2", "tool_call", {
+            callId: "call1",
+            name: "echo",
+            server: "Mock",
+            args: { text: "save" },
+            state: "running",
+          }),
+        ],
+        "streaming",
+      ),
+    ];
+    const completed = [
+      assistant("m1", [
+        part("p1", "text", { text: "Here is my analysis before saving." }),
+        part("p2", "tool_call", {
+          callId: "call1",
+          name: "echo",
+          server: "Mock",
+          args: { text: "save" },
+          state: "completed",
+        }),
+      ]),
+    ];
+
+    const { rerender } = render(<AssistantTurn messages={streaming} canRetry={false} />);
+    expect(screen.getByText("Here is my analysis before saving.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Used 1 tool/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    rerender(<AssistantTurn messages={completed} canRetry={false} />);
+    expect(screen.getByText("Here is my analysis before saving.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Used 1 tool/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("expands a thought and a tool independently", () => {
