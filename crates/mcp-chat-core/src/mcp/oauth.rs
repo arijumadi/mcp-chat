@@ -76,6 +76,7 @@ pub struct OAuthDiscovery {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub registration_endpoint: Option<String>,
+    pub grant_types_supported: Vec<String>,
     pub scopes: Vec<String>,
 }
 
@@ -109,6 +110,8 @@ struct AuthorizationServerMetadata {
     registration_endpoint: Option<String>,
     #[serde(default)]
     code_challenge_methods_supported: Vec<String>,
+    #[serde(default)]
+    grant_types_supported: Vec<String>,
     #[serde(default)]
     scopes_supported: Vec<String>,
 }
@@ -185,8 +188,21 @@ pub async fn discover(http: &reqwest::Client, server_url: &str) -> Result<OAuthD
         authorization_endpoint: metadata.authorization_endpoint,
         token_endpoint: metadata.token_endpoint,
         registration_endpoint: metadata.registration_endpoint,
+        grant_types_supported: metadata.grant_types_supported,
         scopes,
     })
+}
+
+fn registration_grant_types(supported: &[String]) -> Vec<&'static str> {
+    if supported.is_empty()
+        || supported
+            .iter()
+            .any(|grant| grant.eq_ignore_ascii_case("refresh_token"))
+    {
+        vec!["authorization_code", "refresh_token"]
+    } else {
+        vec!["authorization_code"]
+    }
 }
 
 /// Register a public desktop OAuth client with the authorization server.
@@ -202,6 +218,7 @@ pub async fn register_client(
         )
     })?;
     let endpoint = validate_oauth_url(endpoint, "OAuth registration endpoint")?;
+    let grant_types = registration_grant_types(&discovery.grant_types_supported);
     let response = http
         .post(endpoint)
         .header(ACCEPT, "application/json")
@@ -209,7 +226,7 @@ pub async fn register_client(
             "client_name": "Jarvis",
             "software_id": "com.mcpchat.app",
             "redirect_uris": [redirect_uri],
-            "grant_types": ["authorization_code"],
+            "grant_types": grant_types,
             "response_types": ["code"],
             "token_endpoint_auth_method": "none"
         }))
@@ -933,6 +950,7 @@ mod tests {
             authorization_endpoint: "https://auth.example.com/authorize".into(),
             token_endpoint: "https://auth.example.com/token".into(),
             registration_endpoint: None,
+            grant_types_supported: vec![],
             scopes: vec!["mcp.read".into(), "mcp.write".into()],
         };
         let url = authorization_url(
@@ -960,6 +978,22 @@ mod tests {
         assert_eq!(
             params.get("scope").map(String::as_str),
             Some("mcp.read mcp.write")
+        );
+    }
+
+    #[test]
+    fn registration_grant_types_include_refresh_token_when_supported_or_omitted() {
+        assert_eq!(
+            registration_grant_types(&[]),
+            vec!["authorization_code", "refresh_token"]
+        );
+        assert_eq!(
+            registration_grant_types(&["authorization_code".into(), "refresh_token".into()]),
+            vec!["authorization_code", "refresh_token"]
+        );
+        assert_eq!(
+            registration_grant_types(&["authorization_code".into()]),
+            vec!["authorization_code"]
         );
     }
 }

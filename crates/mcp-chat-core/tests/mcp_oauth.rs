@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::{
@@ -21,6 +21,7 @@ use mcp_chat_core::secrets::MemoryStore;
 #[derive(Clone)]
 struct MockState {
     base: String,
+    registered_grant_types: Arc<Mutex<Vec<String>>>,
 }
 
 async fn mcp(
@@ -96,16 +97,55 @@ async fn authorization_server(State(state): State<MockState>) -> Json<Value> {
     }))
 }
 
-async fn register() -> Json<Value> {
+async fn register(State(state): State<MockState>, Json(body): Json<Value>) -> Json<Value> {
+    let grant_types: Vec<String> = body
+        .get("grant_types")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        grant_types
+            .iter()
+            .any(|grant| grant == "authorization_code")
+            && grant_types.iter().any(|grant| grant == "refresh_token"),
+        "expected authorization_code and refresh_token in {grant_types:?}"
+    );
+    *state.registered_grant_types.lock().unwrap() = grant_types;
     Json(json!({
         "client_id": "client-test",
         "token_endpoint_auth_method": "none"
     }))
 }
 
-async fn token(Form(form): Form<HashMap<String, String>>) -> Json<Value> {
-    match form.get("grant_type").map(String::as_str) {
-        Some("authorization_code") => {
+async fn token(
+    State(state): State<MockState>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let grant_type = form
+        .get("grant_type")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let allowed = state.registered_grant_types.lock().unwrap().clone();
+    if !allowed.iter().any(|grant| grant == grant_type) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "unsupported_grant_type",
+                "error_description": format!(
+                    "Unsupported grant type (supported grant types are {allowed:?})"
+                )
+            })),
+        )
+            .into_response();
+    }
+    match grant_type {
+        "authorization_code" => {
             assert_eq!(form.get("code").map(String::as_str), Some("test-code"));
             assert_eq!(
                 form.get("client_id").map(String::as_str),
@@ -119,8 +159,9 @@ async fn token(Form(form): Form<HashMap<String, String>>) -> Json<Value> {
                 "refresh_token": "refresh-test",
                 "scope": "mcp.read mcp.write"
             }))
+            .into_response()
         }
-        Some("refresh_token") => {
+        "refresh_token" => {
             assert_eq!(
                 form.get("refresh_token").map(String::as_str),
                 Some("refresh-test")
@@ -136,6 +177,7 @@ async fn token(Form(form): Form<HashMap<String, String>>) -> Json<Value> {
                 "refresh_token": "refresh-test-2",
                 "scope": "mcp.read mcp.write"
             }))
+            .into_response()
         }
         other => panic!("unexpected grant type: {other:?}"),
     }
@@ -145,7 +187,10 @@ async fn start_mock() -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let base = format!("http://{address}");
-    let state = MockState { base: base.clone() };
+    let state = MockState {
+        base: base.clone(),
+        registered_grant_types: Arc::new(Mutex::new(Vec::new())),
+    };
     let app = Router::new()
         .route("/mcp", post(mcp))
         .route(
