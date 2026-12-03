@@ -76,6 +76,32 @@ pub async fn run_turn(
     )
     .await?;
 
+    run_turn_on_session(
+        engine,
+        active,
+        spec.prompt,
+        &spec.attachments,
+        &spec.contexts,
+        spec.handoff,
+        cancel,
+    )
+    .await;
+    Ok(())
+}
+
+/// Run one prompt turn against an already opened/taken ACP session.
+///
+/// Always returns the session's event stream back to `engine.acp` so the
+/// session remains reusable across turns.
+pub async fn run_turn_on_session(
+    engine: Arc<ChatEngine>,
+    active: crate::acp::manager::ActiveSession,
+    prompt_text: &str,
+    attachments: &[crate::acp::prompt::AttachmentInput],
+    contexts: &[crate::models::MessageContext],
+    handoff: &str,
+    cancel: CancellationToken,
+) {
     // Only blocks the agent advertised are sent; the builder degrades the rest
     // to a visible note rather than provoking a protocol error.
     let caps = crate::acp::prompt::PromptCapabilities {
@@ -83,24 +109,24 @@ pub async fn run_turn(
         embedded_context: active.handle.accepts_embedded_context,
     };
     // A session that neither existed nor could be resumed has no memory of this
-    // conversation. Only then is the transcript worth its tokens; a resumed
-    // session already knows, and repeating it would duplicate the history.
-    let fresh = !active.handle.resumed();
-    let prompt = if fresh && !spec.handoff.trim().is_empty() {
-        let carried = crate::agent::context::handoff_block(spec.handoff);
-        if spec.prompt.trim().is_empty() {
+    // conversation. Carry the handoff at most once — on that session's first
+    // turn — so subsequent turns on the same live process do not repeat it.
+    let first_turn = active.handle.take_handoff();
+    let prompt = if first_turn && !handoff.trim().is_empty() {
+        let carried = crate::agent::context::handoff_block(handoff);
+        if prompt_text.trim().is_empty() {
             carried
         } else {
-            format!("{carried}\n\n{}", spec.prompt)
+            format!("{carried}\n\n{prompt_text}")
         }
     } else {
-        spec.prompt.to_owned()
+        prompt_text.to_owned()
     };
-    let blocks = crate::acp::prompt::build_prompt(&prompt, &spec.attachments, &spec.contexts, caps);
+    let blocks = crate::acp::prompt::build_prompt(&prompt, attachments, contexts, caps);
 
     let events = stream_turn(
         engine.clone(),
-        spec.child_id,
+        &active.handle.local_id,
         blocks,
         &active.handle,
         active.events,
@@ -109,8 +135,152 @@ pub async fn run_turn(
     .await;
     // The stream always comes back, even after a failure: dropping the receiver
     // would close the pump's send side and leave the session unusable.
-    engine.acp.put_events(spec.child_id, events).await;
-    Ok(())
+    engine.acp.put_events(&active.handle.local_id, events).await;
+}
+
+/// Ask the bound ACP agent to summarise `older` messages for `/compact`.
+///
+/// Used when no built-in LLM provider is configured or the provider is
+/// temporarily unavailable (for example, rate-limited). Runs a text-only prompt
+/// without recording messages into the conversation transcript, and always
+/// returns the session's event stream back to `engine.acp`.
+pub async fn summarize_older(
+    engine: Arc<ChatEngine>,
+    conversation_id: &str,
+    slug: &str,
+    older: &[MessageWithParts],
+    focus: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    let agent = match acp_agents::get_by_slug(&engine.db.pool, slug).await? {
+        Some(agent) if agent.enabled => agent,
+        Some(_) => {
+            return Err(CoreError::Message(format!(
+                "The ACP agent {slug:?} is disabled."
+            )));
+        }
+        None => {
+            return Err(CoreError::Message(format!(
+                "The ACP agent bound to this chat ({slug:?}) no longer exists."
+            )));
+        }
+    };
+    let workspace =
+        crate::agent::tools::workspace_root_for_conversation(&engine.db.pool, conversation_id)
+            .await?;
+    let tokens = crate::db::repo::settings::get_i64(
+        &engine.db.pool,
+        "acp.handoff_tokens",
+        crate::agent::HANDOFF_DEFAULT_TOKENS,
+    )
+    .await
+    .unwrap_or(crate::agent::HANDOFF_DEFAULT_TOKENS)
+    .max(1_000);
+    let budget = (tokens as usize).saturating_mul(crate::agent::CHARS_PER_TOKEN);
+
+    let (prior_summary, slice) = match crate::agent::context::latest_summary(older) {
+        Some((covers, text)) => {
+            let start = older
+                .iter()
+                .position(|item| item.message.id == covers)
+                .map(|idx| idx + 1)
+                .unwrap_or(0);
+            (
+                Some(format!("[earlier summary]\n{text}\n\n")),
+                &older[start..],
+            )
+        }
+        None => (None, older),
+    };
+    let prefix = prior_summary.unwrap_or_default();
+    let tail_budget = budget.saturating_sub(prefix.chars().count());
+    let body = crate::agent::context::transcript_for_handoff(slice, tail_budget);
+    let transcript = format!("{prefix}{body}");
+    if transcript.trim().is_empty() {
+        return Err(CoreError::Message("Nothing to summarize.".into()));
+    }
+
+    let instruction = crate::agent::runner::compaction_prompt(focus);
+    let prompt = format!(
+        "{}\n\nDo not call any tools, read files, or run commands. Reply only with the Markdown summary.\n\n<conversation_to_summarize>\n{transcript}\n</conversation_to_summarize>\n\n{instruction}",
+        crate::agent::runner::handoff_system_prompt(),
+    );
+
+    let stored = acp_agents::PermissionPolicy::parse(&agent.permission_policy)
+        .unwrap_or(acp_agents::PermissionPolicy::Ask);
+    let mut active = ensure_session(
+        engine.clone(),
+        conversation_id,
+        &agent,
+        &workspace,
+        cancel,
+        stored,
+    )
+    .await?;
+
+    let blocks = crate::acp::prompt::build_prompt(
+        &prompt,
+        &[],
+        &[],
+        crate::acp::prompt::PromptCapabilities::minimal(),
+    );
+    if active.handle.prompt_blocks(blocks).is_err() {
+        engine.acp.put_events(conversation_id, active.events).await;
+        return Err(CoreError::Message(
+            "That ACP session has ended. Start a new session.".into(),
+        ));
+    }
+
+    let mut summary = String::new();
+    let mut outcome: Result<()> = Ok(());
+    loop {
+        let next = tokio::select! {
+            _ = cancel.cancelled() => {
+                let _ = active.handle.cancel();
+                outcome = Err(CoreError::Cancelled);
+                None
+            }
+            next = active.events.recv() => next,
+        };
+        let Some(event) = next else {
+            break;
+        };
+        match event {
+            AcpEvent::Text(chunk) => summary.push_str(&chunk),
+            AcpEvent::TurnEnded { stop_reason } => {
+                match stop_reason.as_str() {
+                    "cancelled" => outcome = Err(CoreError::Cancelled),
+                    "refusal" => {
+                        outcome = Err(CoreError::Message(
+                            "The ACP agent refused to summarize this conversation.".into(),
+                        ))
+                    }
+                    _ => {}
+                }
+                break;
+            }
+            AcpEvent::TurnFailed { message } => {
+                outcome = Err(CoreError::Message(message));
+                break;
+            }
+            AcpEvent::Thought(_)
+            | AcpEvent::ToolCall { .. }
+            | AcpEvent::Plan(_)
+            | AcpEvent::PermissionRequested { .. }
+            | AcpEvent::Commands(_)
+            | AcpEvent::ConfigOptions(_)
+            | AcpEvent::HistoryReplayed { .. } => {}
+        }
+    }
+    engine.acp.put_events(conversation_id, active.events).await;
+    outcome?;
+
+    if summary.trim().is_empty() {
+        return Err(CoreError::Message(
+            "The summarizer returned an empty result.".into(),
+        ));
+    }
+    Ok(summary)
 }
 
 /// Open the chat's ACP session if it is not already running.

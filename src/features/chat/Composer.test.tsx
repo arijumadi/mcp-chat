@@ -223,4 +223,24 @@ describe("Composer", () => {
     expect(sendMessage).toHaveBeenCalledWith("Hello from empty home");
     expect(openCompact).not.toHaveBeenCalled();
   });
+
+  it("treats /compact as a command on ACP chats too", () => {
+    const sendMessage = vi.fn().mockResolvedValue(undefined);
+    const openCompact = vi.fn();
+    useApp.setState({
+      providers: [provider],
+      status: "idle",
+      step: null,
+      limitReached: false,
+      continueTurn: vi.fn(),
+      draft: "/compact keep the api schema",
+      pendingAttachments: [],
+      sendMessage,
+      openCompact,
+    });
+    render(<Composer conversation={{ ...conversation, acpAgent: "antigravity" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(openCompact).toHaveBeenCalledWith("keep the api schema");
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
 });

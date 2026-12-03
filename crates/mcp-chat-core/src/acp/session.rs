@@ -103,6 +103,9 @@ pub struct AcpSession {
     /// can drop a dead session instead of leaking one of its slots.
     alive: Arc<std::sync::atomic::AtomicBool>,
     resumed: bool,
+    /// True once the session already knows the prior conversation (either via
+    /// resume/load or because its opening turn already carried the handoff).
+    handoff_sent: std::sync::atomic::AtomicBool,
     prompts: mpsc::UnboundedSender<Command>,
     connection: ConnectionTo<Agent>,
     acp_id: String,
@@ -188,6 +191,19 @@ impl AcpSession {
     /// Whether this handle continues a session the agent already knew.
     pub fn resumed(&self) -> bool {
         self.resumed
+    }
+
+    /// Whether this session still needs the prior transcript on its next prompt.
+    pub fn needs_handoff(&self) -> bool {
+        !self.handoff_sent.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Claim the one-time handoff for this session so subsequent turns on the
+    /// same live process do not repeat the previous conversation.
+    pub fn take_handoff(&self) -> bool {
+        !self
+            .handoff_sent
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Whether the pump is still running.
@@ -378,6 +394,7 @@ pub async fn open(
         accepts_embedded_context: ready.accepts_embedded_context,
         alive,
         resumed: ready.resumed,
+        handoff_sent: std::sync::atomic::AtomicBool::new(ready.resumed),
         prompts: prompt_tx,
         connection: ready.connection,
         acp_id: ready.session_id,

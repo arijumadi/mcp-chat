@@ -199,10 +199,8 @@ export function Composer({ conversation }: { conversation: Conversation | null }
     if (disabled || steering) return;
     // `/compact [focus]` is a command, not a message. It must not reach the
     // model, not even as a steer message while a turn runs.
-    // An ACP agent may implement /compact itself, so Jarvis must not intercept
-    // it: the text is forwarded and the agent decides.
     const compact =
-      conversation && pendingAttachments.length === 0 && !isAcp
+      conversation && pendingAttachments.length === 0
         ? parseCompactCommand(text)
         : null;
     if (compact) {

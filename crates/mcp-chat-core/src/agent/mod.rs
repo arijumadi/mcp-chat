@@ -1124,31 +1124,40 @@ impl ChatEngine {
         let workspace =
             crate::agent::tools::workspace_root_for_conversation(&self.db.pool, conversation_id)
                 .await?;
-        // Everything before this message is the context a freshly opened
-        // session would otherwise miss. `history` already ends with the message
-        // being sent, so drop it to avoid repeating the prompt.
+        let stored = crate::db::repo::acp_agents::PermissionPolicy::parse(&agent.permission_policy)
+            .unwrap_or(crate::db::repo::acp_agents::PermissionPolicy::Ask);
+        let active = acp_turn::ensure_session(
+            self.clone(),
+            conversation_id,
+            &agent,
+            &workspace,
+            &cancel,
+            stored,
+        )
+        .await?;
+
+        // Build the handoff only when this session has not yet seen the prior
+        // transcript: avoids repeating the history and hitting the summariser
+        // on every turn of a live non-resumed session.
         let earlier = history
             .split_last()
             .map(|(_, earlier)| earlier)
             .filter(|earlier| !earlier.is_empty());
-        let carried = match earlier {
-            Some(earlier) => self.build_handoff(conversation_id, earlier, &cancel).await,
-            None => String::new(),
+        let carried = match (active.handle.needs_handoff(), earlier) {
+            (true, Some(earlier)) => self.build_handoff(conversation_id, earlier, &cancel).await,
+            _ => String::new(),
         };
-        acp_turn::run_turn(
+        acp_turn::run_turn_on_session(
             self.clone(),
-            acp_turn::TurnSpec {
-                child_id: conversation_id,
-                prompt: &prompt,
-                attachments,
-                contexts,
-                agent: &agent,
-                cwd: &workspace,
-                handoff: &carried,
-            },
+            active,
+            &prompt,
+            &attachments,
+            &contexts,
+            &carried,
             cancel,
         )
-        .await
+        .await;
+        Ok(())
     }
 
     /// Record a failure that happened before any transcript existed, so the

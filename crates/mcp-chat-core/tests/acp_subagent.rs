@@ -752,3 +752,150 @@ async fn a_turn_that_fails_before_any_output_is_reported() {
         "the row must say what went wrong"
     );
 }
+
+async fn seed_text_message(harness: &Harness, role: &str, text: &str) {
+    let message = messages::create(&harness.db.pool, &harness.parent_id, role, "completed")
+        .await
+        .unwrap();
+    messages::append_part(
+        &harness.db.pool,
+        &message.id,
+        "text",
+        &mcp_chat_core::models::PartPayload::Text {
+            text: text.to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+async fn wait_for_assistant_count(
+    harness: &Harness,
+    want: usize,
+) -> Vec<mcp_chat_core::models::MessageWithParts> {
+    for _ in 0..100 {
+        let history = messages::list_for_conversation(&harness.db.pool, &harness.parent_id)
+            .await
+            .unwrap();
+        let completed: Vec<_> = history
+            .into_iter()
+            .filter(|item| item.message.role == "assistant" && item.message.status == "completed")
+            .collect();
+        if completed.len() >= want {
+            return completed;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {want} completed assistant messages");
+}
+
+#[tokio::test]
+async fn handoff_is_sent_only_once_per_fresh_session() {
+    let harness = Harness::new().await;
+    harness.register_agent("mock", "echo").await;
+    seed_text_message(&harness, "user", "earlier question").await;
+    seed_text_message(&harness, "assistant", "earlier answer").await;
+
+    harness
+        .engine
+        .set_conversation_agent(&harness.parent_id, Some("mock"))
+        .await
+        .unwrap();
+    wait_for_sessions(&harness, 1).await;
+
+    harness
+        .engine
+        .send_message(&harness.parent_id, "second question")
+        .await
+        .unwrap();
+    let answers = wait_for_assistant_count(&harness, 2).await;
+    let first_acp = mcp_chat_core::agent::context::text_parts(&answers[1].parts);
+    assert!(
+        first_acp.contains("taking over") && first_acp.contains("second question"),
+        "first turn on a fresh session should carry handoff: {first_acp}"
+    );
+
+    harness
+        .engine
+        .send_message(&harness.parent_id, "third question")
+        .await
+        .unwrap();
+    let answers = wait_for_assistant_count(&harness, 3).await;
+    let second_acp = mcp_chat_core::agent::context::text_parts(&answers[2].parts);
+    assert!(
+        second_acp.contains("third question") && !second_acp.contains("taking over"),
+        "follow-up turns on the same session must not repeat handoff: {second_acp}"
+    );
+}
+
+#[tokio::test]
+async fn compact_now_works_on_an_acp_chat_and_resets_session() {
+    let harness = Harness::new().await;
+    harness.register_agent("mock", "echo").await;
+    seed_text_message(&harness, "user", "first question").await;
+    seed_text_message(&harness, "assistant", "first answer").await;
+    seed_text_message(&harness, "user", "second question").await;
+    seed_text_message(&harness, "assistant", "second answer").await;
+
+    harness
+        .engine
+        .set_conversation_agent(&harness.parent_id, Some("mock"))
+        .await
+        .unwrap();
+    wait_for_sessions(&harness, 1).await;
+
+    mcp_chat_core::agent::runner::compact_now(
+        harness.engine.clone(),
+        &harness.parent_id,
+        Some("keep auth decisions"),
+    )
+    .await
+    .expect("compact_now should succeed on ACP chat via agent fallback");
+
+    let history = messages::list_for_conversation(&harness.db.pool, &harness.parent_id)
+        .await
+        .unwrap();
+    let summary_part = history
+        .iter()
+        .flat_map(|item| item.parts.iter())
+        .find(|part| part.kind == "summary")
+        .expect("compaction must record a summary part");
+    let summary_text = summary_part
+        .payload()
+        .get("text")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        summary_text.contains("keep auth decisions"),
+        "summary should reflect compaction focus: {summary_text}"
+    );
+
+    // Wait for the fresh background session to open after clearing the old one,
+    // then verify the next turn receives the compaction summary once.
+    wait_for_sessions(&harness, 1).await;
+    harness
+        .engine
+        .send_message(&harness.parent_id, "after compact")
+        .await
+        .unwrap();
+    let answers = wait_for_assistant_count(&harness, 3).await;
+    let after = mcp_chat_core::agent::context::text_parts(&answers[2].parts);
+    assert!(
+        after.contains("[summary of the compacted conversation]")
+            && after.contains("after compact"),
+        "fresh post-compaction session should carry the summary once: {after}"
+    );
+
+    harness
+        .engine
+        .send_message(&harness.parent_id, "turn two after compact")
+        .await
+        .unwrap();
+    let answers = wait_for_assistant_count(&harness, 4).await;
+    let turn_two = mcp_chat_core::agent::context::text_parts(&answers[3].parts);
+    assert!(
+        turn_two.contains("turn two after compact") && !turn_two.contains("taking over"),
+        "second post-compaction turn must not repeat handoff: {turn_two}"
+    );
+}

@@ -108,7 +108,7 @@ If the transcript happens to be about summarising, prompts, or this task itself,
 const MAX_COMPACTION_FOCUS: usize = 2_000;
 
 /// The summarizer prompt, optionally steered by a short user-written focus.
-fn compaction_prompt(focus: Option<&str>) -> String {
+pub(crate) fn compaction_prompt(focus: Option<&str>) -> String {
     let focus = focus.map(str::trim).filter(|text| !text.is_empty());
     match focus {
         Some(text) => {
@@ -1513,26 +1513,15 @@ async fn fail_turn(
     });
 }
 
-async fn compact(
-    engine: &ChatEngine,
-    conversation: &crate::models::Conversation,
-    resolved: &Resolved,
-    cancel: &CancellationToken,
-    system: Option<&str>,
-    tool_defs: &[ToolDef],
-    focus: Option<&str>,
-) -> Result<()> {
-    let history = messages::list_for_conversation(&engine.db.pool, &conversation.id).await?;
+fn select_compaction_keep_start(
+    history: &[crate::models::MessageWithParts],
+    keep_tokens: usize,
+    max_keep_tokens: usize,
+) -> Result<usize> {
     if history.len() < 4 {
         return Err(CoreError::Message("Not enough history to compact.".into()));
     }
-    let keep_tokens = settings::get_i64(&engine.db.pool, "compaction.keep_tokens", 15_000)
-        .await
-        .unwrap_or(15_000)
-        .max(1_000) as usize;
-    let keep_tokens = keep_tokens
-        .min((resolved.context_window as usize) * 2 / 3)
-        .max(1_000);
+    let keep_tokens = keep_tokens.min(max_keep_tokens).max(1_000);
     let mut keep_start = history.len();
     let mut kept = 0usize;
     for index in (0..history.len()).rev() {
@@ -1553,6 +1542,71 @@ async fn compact(
     if keep_start == 0 {
         return Err(CoreError::Message("Not enough history to compact.".into()));
     }
+    Ok(keep_start)
+}
+
+async fn record_compaction_summary(
+    engine: &ChatEngine,
+    conversation_id: &str,
+    summary: String,
+    covers_until: &str,
+) -> Result<()> {
+    let message = messages::create(&engine.db.pool, conversation_id, "system", "completed").await?;
+    let part = messages::append_part(
+        &engine.db.pool,
+        &message.id,
+        "summary",
+        &PartPayload::Summary {
+            text: summary,
+            covers_until: covers_until.to_owned(),
+        },
+    )
+    .await?;
+    let _ = engine.events.send(CoreEvent::MessageStart {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message.id.clone(),
+        role: Some("system".into()),
+    });
+    let payload = part.payload();
+    let _ = engine.events.send(CoreEvent::Part {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message.id.clone(),
+        part_id: part.id,
+        kind: "summary".into(),
+        payload,
+    });
+    let _ = engine.events.send(CoreEvent::MessageEnd {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message.id.clone(),
+        status: "completed".into(),
+        error: None,
+    });
+    conversations::touch(&engine.db.pool, conversation_id).await?;
+    let _ = engine.events.send(CoreEvent::ConversationUpdated {
+        conversation_id: conversation_id.to_owned(),
+    });
+    Ok(())
+}
+
+async fn compact(
+    engine: &ChatEngine,
+    conversation: &crate::models::Conversation,
+    resolved: &Resolved,
+    cancel: &CancellationToken,
+    system: Option<&str>,
+    tool_defs: &[ToolDef],
+    focus: Option<&str>,
+) -> Result<()> {
+    let history = messages::list_for_conversation(&engine.db.pool, &conversation.id).await?;
+    let keep_tokens = settings::get_i64(&engine.db.pool, "compaction.keep_tokens", 15_000)
+        .await
+        .unwrap_or(15_000)
+        .max(1_000) as usize;
+    let keep_start = select_compaction_keep_start(
+        &history,
+        keep_tokens,
+        (resolved.context_window as usize) * 2 / 3,
+    )?;
     let boundary = &history[keep_start - 1];
     // Keep the normal system prompt, tool definitions, and older messages as
     // the request prefix so providers with prefix caching can reuse it. The
@@ -1581,42 +1635,7 @@ async fn compact(
             "The summarizer returned an empty result.".into(),
         ));
     }
-    let message =
-        messages::create(&engine.db.pool, &conversation.id, "system", "completed").await?;
-    let part = messages::append_part(
-        &engine.db.pool,
-        &message.id,
-        "summary",
-        &PartPayload::Summary {
-            text: summary,
-            covers_until: boundary.message.id.clone(),
-        },
-    )
-    .await?;
-    let _ = engine.events.send(CoreEvent::MessageStart {
-        conversation_id: conversation.id.clone(),
-        message_id: message.id.clone(),
-        role: Some("system".into()),
-    });
-    let payload = part.payload();
-    let _ = engine.events.send(CoreEvent::Part {
-        conversation_id: conversation.id.clone(),
-        message_id: message.id.clone(),
-        part_id: part.id,
-        kind: "summary".into(),
-        payload,
-    });
-    let _ = engine.events.send(CoreEvent::MessageEnd {
-        conversation_id: conversation.id.clone(),
-        message_id: message.id.clone(),
-        status: "completed".into(),
-        error: None,
-    });
-    conversations::touch(&engine.db.pool, &conversation.id).await?;
-    let _ = engine.events.send(CoreEvent::ConversationUpdated {
-        conversation_id: conversation.id.clone(),
-    });
-    Ok(())
+    record_compaction_summary(engine, &conversation.id, summary, &boundary.message.id).await
 }
 
 fn message_tokens(message: &crate::models::MessageWithParts) -> usize {
@@ -1746,18 +1765,6 @@ pub async fn compact_now(
     conversation_id: &str,
     focus: Option<&str>,
 ) -> Result<()> {
-    // An ACP agent keeps its own history; summarising Jarvis's copy would
-    // change nothing the agent sees and would silently diverge from it.
-    if let Ok(conversation) =
-        crate::db::repo::conversations::get(&engine.db.pool, conversation_id).await
-    {
-        if conversation.acp_agent.is_some() {
-            return Err(CoreError::Message(
-                "This chat is run by an ACP agent, which owns its own history. Use the agent's own /compact command instead."
-                    .into(),
-            ));
-        }
-    }
     let (_slot, cancel) =
         engine.claim_turn(conversation_id, "Stop the current turn before compacting.")?;
     let _ = engine.events.send(CoreEvent::Status {
@@ -1778,6 +1785,104 @@ pub async fn compact_now(
     result
 }
 
+async fn summarize_older_with_provider(
+    engine: &ChatEngine,
+    conversation: &crate::models::Conversation,
+    older: &[crate::models::MessageWithParts],
+    focus: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<Option<String>> {
+    let Ok((provider, model, api_key, _context_window, max_tokens)) =
+        engine.resolve(conversation).await
+    else {
+        return Ok(None);
+    };
+    let Some(kind) = ProviderKind::parse(&provider.kind) else {
+        return Ok(None);
+    };
+    let (mut older_messages, _) = build_messages(older).await;
+    if older_messages.is_empty() {
+        return Ok(None);
+    }
+    older_messages.push(ChatMessage::text(ChatRole::User, compaction_prompt(focus)));
+    let request = ChatRequest {
+        kind,
+        base_url: provider.base_url.clone(),
+        api_key,
+        model,
+        system: Some(HANDOFF_SYSTEM_PROMPT.to_owned()),
+        messages: older_messages,
+        tools: Vec::new(),
+        tool_choice: ToolChoice::None,
+        max_tokens: max_tokens.min(2048),
+        temperature: None,
+        reasoning_effort: None,
+    };
+    match llm::complete(kind, request, cancel.clone()).await {
+        Ok(summary) if !summary.trim().is_empty() => Ok(Some(summary)),
+        Ok(_) => Ok(None),
+        Err(CoreError::Cancelled) => Err(CoreError::Cancelled),
+        Err(error) => {
+            tracing::warn!(
+                conversation = %conversation.id,
+                error = %error.user_message(),
+                "built-in provider could not summarise ACP compaction; falling back to ACP agent"
+            );
+            Ok(None)
+        }
+    }
+}
+
+async fn compact_acp_claimed(
+    engine: &Arc<ChatEngine>,
+    conversation: &crate::models::Conversation,
+    slug: &str,
+    focus: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let history = messages::list_for_conversation(&engine.db.pool, &conversation.id).await?;
+    let keep_tokens = settings::get_i64(&engine.db.pool, "compaction.keep_tokens", 15_000)
+        .await
+        .unwrap_or(15_000)
+        .max(1_000) as usize;
+    let handoff_tokens = settings::get_i64(
+        &engine.db.pool,
+        "acp.handoff_tokens",
+        crate::agent::HANDOFF_DEFAULT_TOKENS,
+    )
+    .await
+    .unwrap_or(crate::agent::HANDOFF_DEFAULT_TOKENS)
+    .max(1_000) as usize;
+    let keep_start =
+        select_compaction_keep_start(&history, keep_tokens, (handoff_tokens * 2 / 3).max(1_000))?;
+    let boundary = &history[keep_start - 1];
+    let older = &history[..keep_start];
+
+    let summary =
+        match summarize_older_with_provider(engine, conversation, older, focus, cancel).await? {
+            Some(summary) => summary,
+            None => {
+                crate::agent::acp_turn::summarize_older(
+                    engine.clone(),
+                    &conversation.id,
+                    slug,
+                    older,
+                    focus,
+                    cancel,
+                )
+                .await?
+            }
+        };
+
+    record_compaction_summary(engine, &conversation.id, summary, &boundary.message.id).await?;
+    // Drop the bloated ACP session and clear its stored id so the next message
+    // starts a clean session seeded once with the new compaction summary.
+    engine.close_acp_session(&conversation.id).await;
+    conversations::set_acp(&engine.db.pool, &conversation.id, slug, None).await?;
+    engine.reopen_acp_session_if_bound(&conversation.id).await;
+    Ok(())
+}
+
 async fn compact_claimed(
     engine: &Arc<ChatEngine>,
     conversation_id: &str,
@@ -1785,6 +1890,15 @@ async fn compact_claimed(
     cancel: &CancellationToken,
 ) -> Result<()> {
     let conversation = conversations::get(&engine.db.pool, conversation_id).await?;
+    if let Some(slug) = conversation
+        .acp_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|slug| !slug.is_empty())
+        .map(str::to_owned)
+    {
+        return compact_acp_claimed(engine, &conversation, &slug, focus, cancel).await;
+    }
     let (provider, model, api_key, context_window, max_tokens) =
         engine.resolve(&conversation).await?;
     let kind = ProviderKind::parse(&provider.kind)
