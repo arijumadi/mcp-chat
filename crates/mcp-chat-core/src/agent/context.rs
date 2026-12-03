@@ -514,11 +514,11 @@ pub fn transcript_for_handoff(history: &[MessageWithParts], limit: usize) -> Str
                     let state = payload.get("state").and_then(|v| v.as_str()).unwrap_or("");
                     text.push_str(&format!("\n[tool {name} {state} {arguments}]"));
                 }
-                "summary" => {
-                    if let Some(value) = payload.get("text").and_then(|v| v.as_str()) {
-                        text.push_str(&format!("\n[earlier summary] {value}"));
-                    }
-                }
+                // Stored compaction summaries live at their creation time (after
+                // `coversUntil`), while `plan.summary` / `prior_summary` already
+                // prepends the active summary. Skipping them here prevents both
+                // active and superseded summaries from duplicating in the tail.
+                "summary" => {}
                 "context" => {
                     let path = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
                     text.push_str(&format!("\n[file context {path}]"));
@@ -1086,6 +1086,10 @@ mod tests {
         // And the compacted messages must not be in the tail.
         let tail = transcript_for_handoff(&history[plan.tail_start..], plan.tail_budget);
         assert!(!tail.contains("0000"), "the first message leaked: {tail}");
+        assert!(
+            !tail.contains("earlier summary"),
+            "summary rows must not be duplicated in the tail: {tail}"
+        );
     }
 
     /// The summary counts against the budget, rather than being added on top.

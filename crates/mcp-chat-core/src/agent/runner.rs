@@ -1625,7 +1625,9 @@ async fn compact(
         messages: older_messages,
         tools: tool_defs.to_vec(),
         tool_choice: ToolChoice::None,
-        max_tokens: resolved.max_tokens.min(2048),
+        // Use the provider's configured output limit so reasoning models that
+        // spend tokens thinking before writing do not truncate the summary.
+        max_tokens: resolved.max_tokens,
         temperature: None,
         reasoning_effort: None,
     };
@@ -1814,7 +1816,9 @@ async fn summarize_older_with_provider(
         messages: older_messages,
         tools: Vec::new(),
         tool_choice: ToolChoice::None,
-        max_tokens: max_tokens.min(2048),
+        // Match `summarize_for_handoff`: do not clamp at 2048 so reasoning
+        // models do not hit FinishReason::Length before finishing.
+        max_tokens,
         temperature: None,
         reasoning_effort: None,
     };

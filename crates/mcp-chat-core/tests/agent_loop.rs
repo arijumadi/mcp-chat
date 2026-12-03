@@ -958,6 +958,12 @@ async fn manual_compaction_and_context_status() {
     runner::compact_now(h.engine.clone(), &h.conversation_id, None)
         .await
         .unwrap();
+    let requests = h.provider.requests();
+    assert_eq!(
+        requests.last().and_then(|req| req["max_tokens"].as_i64()),
+        Some(4096),
+        "compaction should use the provider's configured max_tokens"
+    );
     let history = h.history().await;
     assert!(
         history
