@@ -417,6 +417,7 @@ mod tests {
                 result_preview: None,
                 full_result_ref: None,
                 truncated: false,
+                extra_content: None,
             },
         )
         .await
@@ -460,6 +461,7 @@ mod tests {
                 result_preview: None,
                 full_result_ref: None,
                 truncated: false,
+                extra_content: None,
             },
         )
         .await

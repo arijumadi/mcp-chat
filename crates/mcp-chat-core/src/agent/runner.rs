@@ -138,6 +138,7 @@ struct CallState {
     name: String,
     fragment: String,
     args: Option<Value>,
+    extra_content: Option<Value>,
     part_id: Option<String>,
     dispatched: bool,
     argued: bool,
@@ -864,7 +865,12 @@ async fn run_stream(
                     result.had_output = true;
                 }
             }
-            Ok(Delta::ToolCallStart { index, id, name }) => {
+            Ok(Delta::ToolCallStart {
+                index,
+                id,
+                name,
+                extra_content,
+            }) => {
                 let Some(message) = ensure_message(engine, conversation_id, &mut message_id).await
                 else {
                     continue;
@@ -877,12 +883,16 @@ async fn run_stream(
                     name: name.clone(),
                     fragment: String::new(),
                     args: None,
+                    extra_content: extra_content.clone(),
                     part_id: None,
                     dispatched: false,
                     argued: false,
                 });
                 call.id = id;
                 call.name = name.clone();
+                if extra_content.is_some() {
+                    call.extra_content = extra_content;
+                }
                 call.argued = true;
                 let server_label = if name == "read_tool_output" {
                     "mcp-chat".to_owned()
@@ -900,6 +910,7 @@ async fn run_stream(
                     &call.name,
                     &server_label,
                     json!({}),
+                    call.extra_content.as_ref(),
                 )
                 .await;
                 if let Ok(part) = part {
@@ -926,6 +937,7 @@ async fn run_stream(
                     name: "tool".into(),
                     fragment: String::new(),
                     args: None,
+                    extra_content: None,
                     part_id: None,
                     dispatched: false,
                     argued: false,
@@ -940,6 +952,7 @@ async fn run_stream(
                         &call.name,
                         "",
                         json!({}),
+                        call.extra_content.as_ref(),
                     )
                     .await
                     {
@@ -973,10 +986,32 @@ async fn run_stream(
                     }
                 }
             }
-            Ok(Delta::ToolCallEnd { index, id }) => {
+            Ok(Delta::ToolCallEnd {
+                index,
+                id,
+                extra_content,
+            }) => {
                 if let Some(call) = calls.get_mut(&index) {
                     if call.id.is_empty() {
                         call.id = id;
+                    }
+                    if let Some(extra) = extra_content.filter(|v| !v.is_null()) {
+                        if call.extra_content.as_ref() != Some(&extra) {
+                            call.extra_content = Some(extra.clone());
+                            if let Some(part_id) = call.part_id.as_deref() {
+                                if let Ok(part) = messages::get_part(&engine.db.pool, part_id).await
+                                {
+                                    let mut payload = part.payload();
+                                    payload["extraContent"] = extra;
+                                    let _ = messages::update_part_payload(
+                                        &engine.db.pool,
+                                        part_id,
+                                        &payload,
+                                    )
+                                    .await;
+                                }
+                            }
+                        }
                     }
                     if call.args.is_none() {
                         if let Some(args) = parse_args(&call.fragment) {
@@ -1179,6 +1214,7 @@ async fn ensure_message(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn create_tool_part(
     engine: &ChatEngine,
     conversation_id: &str,
@@ -1187,8 +1223,9 @@ async fn create_tool_part(
     name: &str,
     server: &str,
     args: Value,
+    extra_content: Option<&Value>,
 ) -> Result<crate::models::Part> {
-    let payload = json!({
+    let mut payload = json!({
         "callId": call_id,
         "name": name,
         "server": server,
@@ -1199,6 +1236,9 @@ async fn create_tool_part(
         "executed": false,
         "approval": null,
     });
+    if let Some(extra) = extra_content.filter(|v| !v.is_null()) {
+        payload["extraContent"] = extra.clone();
+    }
     let part =
         messages::append_raw_part(&engine.db.pool, message_id, "tool_call", &payload).await?;
     let _ = engine.events.send(CoreEvent::Part {
@@ -1283,7 +1323,7 @@ async fn dispatch_call(
     if part_id.is_empty() {
         return Ok(());
     }
-    let payload = json!({
+    let mut payload = json!({
         "callId": call.id,
         "name": call.name,
         "server": server_name,
@@ -1294,6 +1334,9 @@ async fn dispatch_call(
         "executed": false,
         "approval": null,
     });
+    if let Some(extra) = call.extra_content.as_ref().filter(|v| !v.is_null()) {
+        payload["extraContent"] = extra.clone();
+    }
     let _ = messages::update_part_payload(&engine.db.pool, &part_id, &payload).await;
     if let Some(message_id) = message_id {
         let _ = engine.events.send(CoreEvent::Part {

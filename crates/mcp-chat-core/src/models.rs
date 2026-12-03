@@ -361,6 +361,8 @@ pub enum PartPayload {
         full_result_ref: Option<String>,
         #[serde(default)]
         truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra_content: Option<Value>,
     },
     ToolResult {
         call_id: String,

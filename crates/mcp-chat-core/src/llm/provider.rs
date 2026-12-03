@@ -29,6 +29,7 @@ pub enum Delta {
         index: usize,
         id: String,
         name: String,
+        extra_content: Option<Value>,
     },
     ToolCallArgs {
         index: usize,
@@ -38,6 +39,7 @@ pub enum Delta {
     ToolCallEnd {
         index: usize,
         id: String,
+        extra_content: Option<Value>,
     },
     Usage(Usage),
     Done(FinishReason),
@@ -97,6 +99,7 @@ pub enum ContentBlock {
         id: String,
         name: String,
         arguments: Value,
+        extra_content: Option<Value>,
     },
     ToolResult {
         call_id: String,
@@ -125,7 +128,7 @@ impl ChatMessage {
             .join("")
     }
 
-    pub fn tool_calls(&self) -> Vec<(String, String, Value)> {
+    pub fn tool_calls(&self) -> Vec<(String, String, Value, Option<Value>)> {
         self.content
             .iter()
             .filter_map(|block| match block {
@@ -133,7 +136,13 @@ impl ChatMessage {
                     id,
                     name,
                     arguments,
-                } => Some((id.clone(), name.clone(), arguments.clone())),
+                    extra_content,
+                } => Some((
+                    id.clone(),
+                    name.clone(),
+                    arguments.clone(),
+                    extra_content.clone(),
+                )),
                 _ => None,
             })
             .collect()

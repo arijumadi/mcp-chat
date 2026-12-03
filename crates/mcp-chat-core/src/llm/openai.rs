@@ -72,7 +72,7 @@ struct OpenAiState {
     stream: Pin<Box<dyn Stream<Item = std::result::Result<Bytes, reqwest::Error>> + Send>>,
     parser: SseParser,
     pending: VecDeque<Result<Delta>>,
-    tools: HashMap<usize, (String, String)>,
+    tools: HashMap<usize, (String, String, Option<Value>)>,
     started: HashSet<usize>,
     finished: bool,
     usage_emitted: bool,
@@ -186,10 +186,11 @@ fn handle_event(state: &mut OpenAiState, event: SseEvent) {
     if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
         if !state.finished {
             for index in state.started.iter() {
-                if let Some((id, _)) = state.tools.get(index) {
+                if let Some((id, _, extra_content)) = state.tools.get(index) {
                     state.pending.push_back(Ok(Delta::ToolCallEnd {
                         index: *index,
                         id: id.clone(),
+                        extra_content: extra_content.clone(),
                     }));
                 }
             }
@@ -208,7 +209,7 @@ fn handle_tool_delta(state: &mut OpenAiState, call: &Value) {
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
-        .or_else(|| state.tools.get(&index).map(|(id, _)| id.clone()))
+        .or_else(|| state.tools.get(&index).map(|(id, _, _)| id.clone()))
         .unwrap_or_else(|| format!("call_{index}"));
     let name = call
         .get("function")
@@ -216,19 +217,27 @@ fn handle_tool_delta(state: &mut OpenAiState, call: &Value) {
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
-        .or_else(|| state.tools.get(&index).map(|(_, name)| name.clone()));
+        .or_else(|| state.tools.get(&index).map(|(_, name, _)| name.clone()));
+    let extra_content = call.get("extra_content").filter(|v| !v.is_null()).cloned();
 
     let Some(name) = name else {
         return;
     };
     if !state.started.contains(&index) {
         state.started.insert(index);
-        state.tools.insert(index, (id.clone(), name.clone()));
+        state
+            .tools
+            .insert(index, (id.clone(), name.clone(), extra_content.clone()));
         state.pending.push_back(Ok(Delta::ToolCallStart {
             index,
             id: id.clone(),
             name,
+            extra_content,
         }));
+    } else if let Some(extra) = extra_content {
+        if let Some((_, _, stored)) = state.tools.get_mut(&index) {
+            *stored = Some(extra);
+        }
     }
     if let Some(fragment) = call
         .get("function")
@@ -272,10 +281,12 @@ fn json_fallback(body: &str) -> Result<DeltaStream> {
                     .and_then(Value::as_str)
                     .unwrap_or("tool")
                     .to_owned();
+                let extra_content = call.get("extra_content").filter(|v| !v.is_null()).cloned();
                 deltas.push(Ok(Delta::ToolCallStart {
                     index,
                     id: id.clone(),
                     name,
+                    extra_content: extra_content.clone(),
                 }));
                 let args = call
                     .get("function")
@@ -287,7 +298,11 @@ fn json_fallback(body: &str) -> Result<DeltaStream> {
                     id: id.clone(),
                     fragment: args.to_owned(),
                 }));
-                deltas.push(Ok(Delta::ToolCallEnd { index, id }));
+                deltas.push(Ok(Delta::ToolCallEnd {
+                    index,
+                    id,
+                    extra_content,
+                }));
             }
         }
     }
@@ -347,15 +362,19 @@ fn build_body(req: &ChatRequest) -> Result<Value> {
                     object["tool_calls"] = Value::Array(
                         calls
                             .into_iter()
-                            .map(|(id, name, arguments)| {
-                                json!({
+                            .map(|(id, name, arguments, extra_content)| {
+                                let mut item = json!({
                                     "id": id,
                                     "type": "function",
                                     "function": {
                                         "name": name,
                                         "arguments": serde_json::to_string(&arguments).unwrap_or_else(|_| "{}".into()),
                                     }
-                                })
+                                });
+                                if let Some(extra) = extra_content.filter(|v| !v.is_null()) {
+                                    item["extra_content"] = extra;
+                                }
+                                item
                             })
                             .collect(),
                     );
@@ -481,5 +500,167 @@ mod tests {
         };
         let body = build_body(&request).unwrap();
         assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    fn empty_state() -> OpenAiState {
+        OpenAiState {
+            stream: Box::pin(futures::stream::empty()),
+            parser: SseParser::new(),
+            pending: VecDeque::new(),
+            tools: HashMap::new(),
+            started: HashSet::new(),
+            finished: false,
+            usage_emitted: false,
+        }
+    }
+
+    #[test]
+    fn streaming_tool_calls_capture_extra_content_and_build_body_echoes_it() {
+        let mut state = empty_state();
+        let sig = json!({"google": {"thought_signature": "sig-abc-123"}});
+
+        handle_event(
+            &mut state,
+            SseEvent {
+                event: None,
+                data: json!({
+                    "choices": [{
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "call_1",
+                                "type": "function",
+                                "function": { "name": "bash", "arguments": "{\"command\":\"ls\"}" },
+                                "extra_content": sig
+                            }]
+                        }
+                    }]
+                })
+                .to_string(),
+            },
+        );
+        handle_event(
+            &mut state,
+            SseEvent {
+                event: None,
+                data: json!({
+                    "choices": [{
+                        "delta": {},
+                        "finish_reason": "tool_calls"
+                    }]
+                })
+                .to_string(),
+            },
+        );
+
+        let deltas: Vec<_> = state.pending.into_iter().map(|r| r.unwrap()).collect();
+        let start_extra = deltas.iter().find_map(|d| match d {
+            Delta::ToolCallStart { extra_content, .. } => extra_content.clone(),
+            _ => None,
+        });
+        assert_eq!(start_extra, Some(sig.clone()));
+
+        let request = ChatRequest {
+            kind: ProviderKind::OpenaiCompat,
+            base_url: "https://example.invalid".into(),
+            api_key: None,
+            model: "gemini-hydrogen".into(),
+            system: None,
+            messages: vec![ChatMessage {
+                role: ChatRole::Assistant,
+                content: vec![ContentBlock::ToolCall {
+                    id: "call_1".into(),
+                    name: "bash".into(),
+                    arguments: json!({"command": "ls"}),
+                    extra_content: start_extra,
+                }],
+            }],
+            tools: Vec::new(),
+            tool_choice: ToolChoice::Auto,
+            max_tokens: 1024,
+            temperature: None,
+            reasoning_effort: None,
+        };
+        let body = build_body(&request).unwrap();
+        assert_eq!(body["messages"][0]["tool_calls"][0]["extra_content"], sig);
+    }
+
+    #[test]
+    fn streaming_tool_calls_capture_trailing_extra_content_on_end() {
+        let mut state = empty_state();
+        let sig = json!({"google": {"thought_signature": "sig-trailing"}});
+
+        handle_event(
+            &mut state,
+            SseEvent {
+                event: None,
+                data: json!({
+                    "choices": [{
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "call_1",
+                                "type": "function",
+                                "function": { "name": "bash", "arguments": "" }
+                            }]
+                        }
+                    }]
+                })
+                .to_string(),
+            },
+        );
+        handle_event(
+            &mut state,
+            SseEvent {
+                event: None,
+                data: json!({
+                    "choices": [{
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "function": { "arguments": "{}" },
+                                "extra_content": sig
+                            }]
+                        },
+                        "finish_reason": "tool_calls"
+                    }]
+                })
+                .to_string(),
+            },
+        );
+
+        let deltas: Vec<_> = state.pending.into_iter().map(|r| r.unwrap()).collect();
+        let end_extra = deltas.iter().find_map(|d| match d {
+            Delta::ToolCallEnd { extra_content, .. } => extra_content.clone(),
+            _ => None,
+        });
+        assert_eq!(end_extra, Some(sig));
+    }
+
+    #[test]
+    fn json_fallback_preserves_extra_content() {
+        let sig = json!({"google": {"thought_signature": "sig-json"}});
+        let payload = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": { "name": "bash", "arguments": "{}" },
+                        "extra_content": sig
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        })
+        .to_string();
+        let deltas: Vec<_> =
+            futures::executor::block_on(json_fallback(&payload).unwrap().collect());
+        let start_extra = deltas.into_iter().find_map(|r| match r.unwrap() {
+            Delta::ToolCallStart { extra_content, .. } => extra_content,
+            _ => None,
+        });
+        assert_eq!(start_extra, Some(sig));
     }
 }

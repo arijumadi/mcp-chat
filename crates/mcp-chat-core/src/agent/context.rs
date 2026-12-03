@@ -312,12 +312,17 @@ pub async fn build_messages(history: &[MessageWithParts]) -> (Vec<ChatMessage>, 
                                 .get("args")
                                 .cloned()
                                 .unwrap_or_else(|| serde_json::json!({}));
+                            let extra_content = payload
+                                .get("extraContent")
+                                .filter(|v| !v.is_null())
+                                .cloned();
                             if !call_id.is_empty() {
                                 calls.push(call_id.clone());
                                 blocks.push(ContentBlock::ToolCall {
                                     id: call_id,
                                     name,
                                     arguments: args,
+                                    extra_content,
                                 });
                             }
                         }
@@ -446,6 +451,7 @@ pub fn estimate_tokens(messages: &[ChatMessage], tools: &[ToolDef], system: Opti
                     id,
                     name,
                     arguments,
+                    ..
                 } => {
                     chars += id.len()
                         + name.len()

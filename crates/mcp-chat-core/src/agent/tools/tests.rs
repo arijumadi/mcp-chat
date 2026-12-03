@@ -1009,6 +1009,7 @@ async fn tool_call_part(executor: &ToolExecutor, name: &str) -> String {
             result_preview: None,
             full_result_ref: None,
             truncated: false,
+            extra_content: None,
         },
     )
     .await

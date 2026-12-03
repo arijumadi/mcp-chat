@@ -164,9 +164,12 @@ fn handle_event(state: &mut AnthropicState, event: SseEvent) {
                         .unwrap_or("tool")
                         .to_owned();
                     state.tools.insert(index, id.clone());
-                    state
-                        .pending
-                        .push_back(Ok(Delta::ToolCallStart { index, id, name }));
+                    state.pending.push_back(Ok(Delta::ToolCallStart {
+                        index,
+                        id,
+                        name,
+                        extra_content: None,
+                    }));
                 }
                 _ => {}
             }
@@ -217,6 +220,7 @@ fn handle_event(state: &mut AnthropicState, event: SseEvent) {
                     state.pending.push_back(Ok(Delta::ToolCallEnd {
                         index,
                         id: id.clone(),
+                        extra_content: None,
                     }));
                 }
             }
@@ -304,6 +308,7 @@ fn json_fallback(body: &str) -> Result<DeltaStream> {
                         index,
                         id: id.clone(),
                         name,
+                        extra_content: None,
                     }));
                     let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
                     deltas.push(Ok(Delta::ToolCallArgs {
@@ -311,7 +316,11 @@ fn json_fallback(body: &str) -> Result<DeltaStream> {
                         id: id.clone(),
                         fragment: serde_json::to_string(&input)?,
                     }));
-                    deltas.push(Ok(Delta::ToolCallEnd { index, id }));
+                    deltas.push(Ok(Delta::ToolCallEnd {
+                        index,
+                        id,
+                        extra_content: None,
+                    }));
                 }
                 _ => {}
             }
@@ -385,6 +394,7 @@ fn build_body(req: &ChatRequest) -> Result<Value> {
                         id,
                         name,
                         arguments,
+                        ..
                     } = block
                     {
                         blocks.push(json!({

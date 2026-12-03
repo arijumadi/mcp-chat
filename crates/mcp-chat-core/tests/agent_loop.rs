@@ -1801,3 +1801,162 @@ async fn auto_approve_bypasses_an_ask_policy() {
     );
     assert!(h.assistant_text().await.contains("Tool turn complete."));
 }
+
+#[tokio::test]
+async fn openai_tool_call_round_trips_thought_signature_through_db() {
+    use axum::{Router, extract::State, response::IntoResponse, routing::post};
+    use std::sync::Mutex;
+
+    let seen_bodies: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route(
+            "/chat/completions",
+            post(
+                |State(seen): State<Arc<Mutex<Vec<Value>>>>,
+                 axum::Json(body): axum::Json<Value>| async move {
+                    let turn = {
+                        let mut guard = seen.lock().unwrap();
+                        guard.push(body.clone());
+                        guard.len()
+                    };
+                    let payload = if turn == 1 {
+                        json!({
+                            "choices": [{
+                                "message": {
+                                    "role": "assistant",
+                                    "tool_calls": [{
+                                        "id": "call_sig_1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "bash",
+                                            "arguments": "{\"command\":\"echo ok\"}"
+                                        },
+                                        "extra_content": {
+                                            "google": { "thought_signature": "sig-gemini-1" }
+                                        }
+                                    }]
+                                },
+                                "finish_reason": "tool_calls"
+                            }]
+                        })
+                    } else {
+                        let missing = body["messages"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|m| m.get("tool_calls").and_then(Value::as_array))
+                            .flatten()
+                            .any(|tc| {
+                                tc["extra_content"]["google"]["thought_signature"] != "sig-gemini-1"
+                            });
+                        if missing {
+                            return (
+                                axum::http::StatusCode::BAD_REQUEST,
+                                axum::Json(
+                                    json!({"error": {"message": "missing thought_signature"}}),
+                                ),
+                            )
+                                .into_response();
+                        }
+                        json!({
+                            "choices": [{
+                                "message": {
+                                    "role": "assistant",
+                                    "content": "Signature verified."
+                                },
+                                "finish_reason": "stop"
+                            }]
+                        })
+                    };
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        axum::Json(payload),
+                    )
+                        .into_response()
+                },
+            ),
+        )
+        .with_state(seen_bodies.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let db = Db::open_memory().await.unwrap();
+    let secrets = Arc::new(MemoryStore::default());
+    let mcp = Arc::new(McpManager::new(db.clone(), secrets.clone()));
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = ChatEngine::new(
+        db.clone(),
+        secrets.clone(),
+        mcp,
+        tmp.path().join("tool-output"),
+        tmp.path().join("attachments"),
+    );
+    let provider = providers::create(
+        &db.pool,
+        "AI Studio",
+        "openai_compat",
+        &format!("http://{addr}"),
+        "gemini-hydrogen",
+        None,
+        128_000,
+        4096,
+    )
+    .await
+    .unwrap();
+    providers::set_api_key_ref(&db.pool, &provider.id, Some(&provider.id))
+        .await
+        .unwrap();
+    secrets.set(&provider.id, "test-key").await.unwrap();
+
+    let conv = conversations::create(
+        &db.pool,
+        "Thought sig",
+        Some(&provider.id),
+        Some("gemini-hydrogen"),
+    )
+    .await
+    .unwrap();
+    conversations::set_workspace(&db.pool, &conv.id, Some(&tmp.path().to_string_lossy()))
+        .await
+        .unwrap();
+    engine.set_auto_approve(&conv.id, true);
+
+    let mut rx = engine.subscribe();
+    engine.send_message(&conv.id, "run echo").await.unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Ok(CoreEvent::Status {
+                conversation_id,
+                status: TurnStatus::Idle,
+                ..
+            })) if conversation_id == conv.id => break,
+            Ok(Ok(_)) => continue,
+            other => panic!("unexpected event waiting for idle: {other:?}"),
+        }
+    }
+
+    let history = messages::list_for_conversation(&db.pool, &conv.id)
+        .await
+        .unwrap();
+    let text: String = history
+        .iter()
+        .filter(|m| m.message.role == "assistant")
+        .flat_map(|m| m.parts.iter())
+        .filter(|p| p.kind == "text")
+        .filter_map(|p| {
+            p.payload()
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    assert!(text.contains("Signature verified."), "got: {text}");
+    assert_eq!(seen_bodies.lock().unwrap().len(), 2);
+    server_handle.abort();
+}
