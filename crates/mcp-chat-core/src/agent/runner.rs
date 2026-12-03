@@ -370,6 +370,13 @@ async fn drive(
             step,
             max_steps,
         });
+        if step > 1 {
+            let _ = engine.events.send(CoreEvent::Status {
+                conversation_id: conversation_id.to_owned(),
+                status: TurnStatus::Thinking,
+                message: None,
+            });
+        }
 
         let history = messages::list_for_conversation(&engine.db.pool, conversation_id).await?;
         let (mut chat_messages, summary) = build_messages(&history).await;

@@ -160,9 +160,25 @@ export function Transcript() {
   const hasStreamingAssistant = visible.some(
     (message) => message.role === "assistant" && message.status === "streaming",
   );
+  const turnBusy =
+    status === "thinking" ||
+    status === "streaming" ||
+    status === "waiting_approval" ||
+    status === "running_tool";
+  const lastRow = rows[rows.length - 1];
+  const activeWorkTurn =
+    lastRow?.kind === "assistant" &&
+    turnBusy &&
+    lastRow.messages.some((message) =>
+      message.parts.some(
+        (part) => part.kind === "reasoning" || part.kind === "tool_call",
+      ),
+    );
   const showCompacting = status === "compacting";
   const showThinking =
-    (status === "thinking" || status === "streaming") && !hasStreamingAssistant;
+    (status === "thinking" || status === "streaming") &&
+    !hasStreamingAssistant &&
+    !activeWorkTurn;
 
   return (
     <div className="relative min-h-0 flex-1">
@@ -198,7 +214,7 @@ export function Transcript() {
               )}
             </div>
           ) : null}
-          {rows.map((row) => {
+          {rows.map((row, rowIndex) => {
             if (row.kind === "user" || row.kind === "system") {
               return (
                 <MessageItem
@@ -208,6 +224,7 @@ export function Transcript() {
                 />
               );
             }
+            const isLastRow = rowIndex === rows.length - 1;
             const canRetry =
               row.messages.at(-1)?.id === lastAssistant?.id &&
               row.messages.at(-1)?.status === "error" &&
@@ -224,6 +241,7 @@ export function Transcript() {
                   key={row.messages[0]?.id ?? "turn"}
                   messages={row.messages}
                   canRetry={canRetry}
+                  turnActive={isLastRow && turnBusy}
                 />
               );
             }

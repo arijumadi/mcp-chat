@@ -73,10 +73,12 @@ function WorkSegment({
   items,
   isLastSegment,
   streamingTail,
+  turnActive,
 }: {
   items: WorkItem[];
   isLastSegment: boolean;
   streamingTail: MessageWithParts | undefined;
+  turnActive: boolean;
 }) {
   // Completed activity collapses to 1 summary line unless an error occurred.
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
@@ -117,8 +119,9 @@ function WorkSegment({
       ? Math.max(0, Math.max(...ended) - Math.min(...started))
       : 0;
 
+  const activeTail = turnActive || Boolean(streamingTail);
   const running =
-    (isLastSegment && Boolean(streamingTail)) ||
+    (isLastSegment && activeTail) ||
     items.some((item) => {
       if (item.part.kind !== "tool_call") return false;
       const payload = parsePayload(item.part);
@@ -157,8 +160,9 @@ function WorkSegment({
   const activeKind = streamingTail?.parts.at(-1)?.kind;
   const thinking =
     isLastSegment &&
-    Boolean(streamingTail) &&
-    (!activeKind || activeKind === "reasoning");
+    activeTail &&
+    !runningTool &&
+    (!streamingTail || !activeKind || activeKind === "reasoning");
 
   return (
     <div>
@@ -249,9 +253,11 @@ export const AssistantTurn = memo(
   function AssistantTurn({
     messages,
     canRetry,
+    turnActive = false,
   }: {
     messages: MessageWithParts[];
     canRetry: boolean;
+    turnActive?: boolean;
   }) {
     const last = messages[messages.length - 1];
     if (!last) return null;
@@ -279,6 +285,7 @@ export const AssistantTurn = memo(
                 items={segment.items}
                 isLastSegment={isLast}
                 streamingTail={streamingTail}
+                turnActive={turnActive}
               />
             );
           }
@@ -322,6 +329,7 @@ export const AssistantTurn = memo(
   // order. The store never mutates a message in place, it replaces it.
   (prev, next) =>
     prev.canRetry === next.canRetry &&
+    prev.turnActive === next.turnActive &&
     prev.messages.length === next.messages.length &&
     prev.messages.every((message, index) => message === next.messages[index]),
 );

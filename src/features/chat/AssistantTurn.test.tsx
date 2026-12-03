@@ -374,4 +374,80 @@ describe("AssistantTurn", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Thought/ }));
     expect(screen.getByRole("region", { name: "Thought text" }).scrollTop).toBe(0);
   });
+
+  it("keeps the work group open with Thinking… across consecutive completed tool steps while the turn is active", () => {
+    const step1Gap = [
+      assistant(
+        "m1",
+        [
+          part("p1", "tool_call", {
+            callId: "call1",
+            name: "echo",
+            server: "Mock",
+            args: { text: "one" },
+            state: "completed",
+          }),
+        ],
+        "completed",
+      ),
+    ];
+
+    const { rerender } = render(
+      <AssistantTurn messages={step1Gap} canRetry={false} turnActive />,
+    );
+    expect(screen.getByRole("button", { name: /Used 1 tool/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+
+    // When step 2 streams another tool call, the group stays open without flashing closed.
+    const step2Running = [
+      ...step1Gap,
+      assistant(
+        "m2",
+        [
+          part("p2", "tool_call", {
+            callId: "call2",
+            name: "add",
+            server: "Mock",
+            args: { a: 1, b: 2 },
+            state: "running",
+          }),
+        ],
+        "streaming",
+      ),
+    ];
+    rerender(<AssistantTurn messages={step2Running} canRetry={false} turnActive />);
+    expect(screen.getByRole("button", { name: /Used 2 tools/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByText("Running add")).toBeInTheDocument();
+
+    // Once the final answer starts or the turn finishes, the work group collapses.
+    const finished = [
+      ...step1Gap,
+      assistant(
+        "m2",
+        [
+          part("p2", "tool_call", {
+            callId: "call2",
+            name: "add",
+            server: "Mock",
+            args: { a: 1, b: 2 },
+            state: "completed",
+          }),
+          part("p3", "text", { text: "Result is 3." }),
+        ],
+        "completed",
+      ),
+    ];
+    rerender(<AssistantTurn messages={finished} canRetry={false} turnActive={false} />);
+    expect(screen.getByRole("button", { name: /Used 2 tools/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByText("Result is 3.")).toBeInTheDocument();
+  });
 });
