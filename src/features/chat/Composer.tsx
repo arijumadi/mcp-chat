@@ -653,27 +653,40 @@ export function Composer({ conversation }: { conversation: Conversation | null }
           </div>
           {steering || active || usage ? (
             <span
-              className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-[10.5px] tabular-nums"
+              className={cn(
+                "min-w-0 truncate rounded-md px-1.5 py-0.5 text-[10.5px] tabular-nums",
+                !steering && !usage && !(active && step) && "hidden sm:inline",
+              )}
               style={{ color: "var(--faint)", background: "var(--panel-2)" }}
             >
-              {steering
-                ? "Steering… stopping current turn"
-                : (
-                  <>
-                    {active && step
-                      ? step.max > 0
-                        ? `step ${step.current}/${step.max} · `
-                        : `step ${step.current} · `
-                      : ""}
-                    {usage
-                      ? `${active ? "Esc to stop · " : ""}ctx ~${formatTokens(usage.promptTokens)} / ${formatTokens(usage.contextWindow)}${
-                          usage.completionTokens > 0
-                            ? ` · out ${formatTokens(usage.completionTokens)}`
-                            : ""
-                        }`
-                      : "Esc to stop"}
-                  </>
-                )}
+              {steering ? (
+                "Steering… stopping current turn"
+              ) : (
+                <>
+                  {active && step
+                    ? step.max > 0
+                      ? `step ${step.current}/${step.max}`
+                      : `step ${step.current}`
+                    : null}
+                  {active ? (
+                    <span className="hidden sm:inline">
+                      {active && step ? " · " : ""}
+                      Esc to stop
+                      {usage ? " · " : ""}
+                    </span>
+                  ) : null}
+                  {usage ? (
+                    <>
+                      {active && step ? <span className="sm:hidden"> · </span> : null}
+                      {`ctx ~${formatTokens(usage.promptTokens)} / ${formatTokens(usage.contextWindow)}${
+                        usage.completionTokens > 0
+                          ? ` · out ${formatTokens(usage.completionTokens)}`
+                          : ""
+                      }`}
+                    </>
+                  ) : null}
+                </>
+              )}
             </span>
           ) : null}
         </div>

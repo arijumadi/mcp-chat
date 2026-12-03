@@ -261,4 +261,21 @@ describe("Composer", () => {
     rerender(<Composer conversation={{ ...conversation, acpAgent: "antigravity" }} />);
     expect(screen.queryByRole("button", { name: "Auto" })).not.toBeInTheDocument();
   });
+
+  it("hides the Esc to stop hint on mobile viewports while running", () => {
+    useApp.setState({
+      providers: [provider],
+      status: "streaming",
+      step: null,
+      usage: null,
+      limitReached: false,
+      continueTurn: vi.fn(),
+      draft: "",
+      pendingAttachments: [],
+    });
+
+    render(<Composer conversation={conversation} />);
+    const hint = screen.getByText("Esc to stop");
+    expect(hint).toHaveClass("hidden", "sm:inline");
+  });
 });

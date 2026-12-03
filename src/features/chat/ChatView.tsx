@@ -28,6 +28,7 @@ export function ChatView() {
   const toggleSidebar = useApp((state) => state.toggleSidebar);
   const setView = useApp((state) => state.setView);
   const setDraft = useApp((state) => state.setDraft);
+  const newChat = useApp((state) => state.newChat);
   const openConversation = useApp((state) => state.openConversation);
   const renameConversation = useApp((state) => state.renameConversation);
   const conversation =
@@ -155,6 +156,15 @@ export function ChatView() {
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => void newChat()}
+              className="focus-ring rounded-lg p-1.5 transition hover:bg-[var(--panel-2)] sm:hidden"
+              title="New chat"
+              aria-label="New chat"
+            >
+              <NewChatIcon size={16} />
+            </button>
             <button
               type="button"
               onClick={() => setWorkspaceOpen((open) => !open)}
@@ -345,5 +355,24 @@ function EmptyChat({
       </div>
       <Composer conversation={null} />
     </div>
+  );
+}
+
+function NewChatIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3H8.5A5.5 5.5 0 0 0 3 8.5v7A5.5 5.5 0 0 0 8.5 21h7a5.5 5.5 0 0 0 5.5-5.5V12" />
+      <path d="M17.2 3.6a2.26 2.26 0 0 1 3.2 3.2l-8.2 8.2-4.1.9.9-4.1 8.2-8.2Z" />
+    </svg>
   );
 }
