@@ -2878,6 +2878,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmimalloc-sys"
+version = "0.1.49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "libredox"
 version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2999,7 +3008,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mcp-chat"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -3026,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-chat-core"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -3061,13 +3070,14 @@ dependencies = [
 
 [[package]]
 name = "mcp-chat-server"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
  "futures",
  "mcp-chat-core",
+ "mimalloc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3082,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-mock"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "axum",
  "bytes",
@@ -3135,6 +3145,15 @@ name = "micromap"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
+
+[[package]]
+name = "mimalloc"
+version = "0.1.52"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
+dependencies = [
+ "libmimalloc-sys",
+]
 
 [[package]]
 name = "mime"
