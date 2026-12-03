@@ -62,10 +62,11 @@ enum Command {
 }
 
 /// A config change waiting for the pump to send it.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ConfigChange {
     pub config_id: String,
     pub value: String,
+    reply: Option<oneshot::Sender<Result<Vec<ConfigOption>, String>>>,
 }
 
 /// A replayed transcript and whether it was cut at the size limit.
@@ -176,8 +177,34 @@ impl AcpSession {
             .send(ConfigChange {
                 config_id: config_id.into(),
                 value: value.into(),
+                reply: None,
             })
             .map_err(|_| AcpError::Inactive)
+    }
+
+    /// Ask the agent to change one option and wait for the authoritative
+    /// updated options list back.
+    pub async fn set_config_and_wait(
+        &self,
+        config_id: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Result<Vec<ConfigOption>, AcpError> {
+        let (tx, rx) = oneshot::channel();
+        self.changes
+            .send(ConfigChange {
+                config_id: config_id.into(),
+                value: value.into(),
+                reply: Some(tx),
+            })
+            .map_err(|_| AcpError::Inactive)?;
+        match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
+            Ok(Ok(Ok(options))) => Ok(options),
+            Ok(Ok(Err(message))) => Err(AcpError::Protocol { message }),
+            Ok(Err(_)) => Err(AcpError::Inactive),
+            Err(_) => Err(AcpError::Protocol {
+                message: "Timed out waiting for the agent to confirm that setting.".into(),
+            }),
+        }
     }
 
     /// The agent's current configurable options.
@@ -818,13 +845,20 @@ where
                                 if let Ok(mut stored) = config.lock() {
                                     *stored = next.clone();
                                 }
-                                let _ = events.send(AcpEvent::ConfigOptions(next));
+                                let _ = events.send(AcpEvent::ConfigOptions(next.clone()));
+                                if let Some(reply) = change.reply {
+                                    let _ = reply.send(Ok(next));
+                                }
                             }
                             Err(error) => {
                                 tracing::debug!("ACP config change failed: {error}");
-                                let _ = events.send(AcpEvent::TurnFailed {
-                                    message: format!("The agent rejected that setting: {error}"),
-                                });
+                                if let Some(reply) = change.reply {
+                                    let _ = reply.send(Err(error.to_string()));
+                                } else {
+                                    let _ = events.send(AcpEvent::TurnFailed {
+                                        message: format!("The agent rejected that setting: {error}"),
+                                    });
+                                }
                             }
                         }
                     }

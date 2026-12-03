@@ -328,6 +328,7 @@ pub async fn ensure_session_at(
         return Ok(active);
     }
 
+    let is_load = matches!(attach, crate::acp::session::Attach::Load(_));
     let args = acp_agents::agent_args(agent)?;
     let env = acp_agents::agent_env(agent)?;
     let handler = permission_handler(engine.clone(), conversation_id, cancel, policy);
@@ -351,7 +352,100 @@ pub async fn ensure_session_at(
     )
     .await
     .ok();
+    if !is_load {
+        restore_saved_config(&engine, conversation_id, &agent.slug, &active.handle).await;
+    }
     Ok(active)
+}
+
+pub(crate) fn parse_acp_config_map(
+    raw: Option<&str>,
+) -> std::collections::BTreeMap<String, String> {
+    raw.and_then(|text| {
+        serde_json::from_str::<std::collections::BTreeMap<String, String>>(text).ok()
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn agent_default_config_key(slug: &str) -> String {
+    format!("acp.default_config.{slug}")
+}
+
+fn option_category(option: &crate::acp::ConfigOption) -> &str {
+    option.category.as_deref().unwrap_or(option.id.as_str())
+}
+
+pub(crate) fn is_agent_default_category(option: &crate::acp::ConfigOption) -> bool {
+    matches!(option_category(option), "model" | "thought_level")
+}
+
+async fn apply_saved_option(
+    session: &crate::acp::session::AcpSession,
+    config_id: &str,
+    value: &str,
+) {
+    let options = session.config_options();
+    let Some(option) = options.iter().find(|option| option.id == config_id) else {
+        return;
+    };
+    if option.current_value == value || !option.choices.iter().any(|choice| choice.value == value) {
+        return;
+    }
+    if let Err(error) = session.set_config_and_wait(config_id, value).await {
+        tracing::debug!(
+            config_id,
+            value,
+            error = %error.user_message(),
+            "could not restore saved ACP config option"
+        );
+    }
+}
+
+async fn restore_saved_config(
+    engine: &ChatEngine,
+    conversation_id: &str,
+    slug: &str,
+    session: &crate::acp::session::AcpSession,
+) {
+    let mut merged = parse_acp_config_map(
+        crate::db::repo::settings::get(&engine.db.pool, &agent_default_config_key(slug))
+            .await
+            .ok()
+            .flatten()
+            .as_deref(),
+    );
+    if let Ok(conversation) = conversations::get(&engine.db.pool, conversation_id).await {
+        for (key, value) in parse_acp_config_map(conversation.acp_config_json.as_deref()) {
+            merged.insert(key, value);
+        }
+    }
+    if merged.is_empty() {
+        return;
+    }
+
+    // Apply `model` first: agents may change or reset dependent options such as
+    // thinking level when switching models.
+    let initial = session.config_options();
+    let model_keys: Vec<String> = merged
+        .keys()
+        .filter(|key| {
+            initial
+                .iter()
+                .find(|option| &option.id == *key)
+                .is_some_and(|option| option_category(option) == "model")
+        })
+        .cloned()
+        .collect();
+    for key in &model_keys {
+        if let Some(value) = merged.get(key) {
+            apply_saved_option(session, key, value).await;
+        }
+    }
+    for (key, value) in &merged {
+        if !model_keys.contains(key) {
+            apply_saved_option(session, key, value).await;
+        }
+    }
 }
 
 struct SegmentBuffer {

@@ -155,9 +155,17 @@ pub async fn set_acp(
     acp_session_id: Option<&str>,
 ) -> Result<()> {
     // An empty slug clears the binding; NULL is reserved for "not ACP".
+    // Keep any saved config selections when refreshing/clearing the session id
+    // on the same agent (e.g. `/compact`), and clear them when switching agents
+    // or unbinding so stale option ids never bleed across agents.
     let agent = (!agent.trim().is_empty()).then_some(agent);
     sqlx::query(
-        "UPDATE conversations SET acp_agent = ?2, acp_session_id = ?3, updated_at = ?4 WHERE id = ?1",
+        r#"UPDATE conversations
+           SET acp_agent = ?2,
+               acp_session_id = ?3,
+               acp_config_json = CASE WHEN acp_agent IS ?2 THEN acp_config_json ELSE NULL END,
+               updated_at = ?4
+           WHERE id = ?1"#,
     )
     .bind(id)
     .bind(agent)
@@ -165,6 +173,15 @@ pub async fn set_acp(
     .bind(now_ms())
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+pub async fn set_acp_config(pool: &SqlitePool, id: &str, config_json: Option<&str>) -> Result<()> {
+    sqlx::query("UPDATE conversations SET acp_config_json = ?2 WHERE id = ?1")
+        .bind(id)
+        .bind(config_json)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -379,6 +396,24 @@ mod tests {
             .unwrap();
         let live = get(&db.pool, &conversation.id).await.unwrap();
         assert_eq!(live.acp_session_id.as_deref(), Some("sess-1"));
+
+        set_acp_config(&db.pool, &conversation.id, Some(r#"{"model":"h"}"#))
+            .await
+            .unwrap();
+        set_acp(&db.pool, &conversation.id, "opencode", None)
+            .await
+            .unwrap();
+        let same_agent = get(&db.pool, &conversation.id).await.unwrap();
+        assert_eq!(
+            same_agent.acp_config_json.as_deref(),
+            Some(r#"{"model":"h"}"#)
+        );
+
+        set_acp(&db.pool, &conversation.id, "antigravity", None)
+            .await
+            .unwrap();
+        let switched = get(&db.pool, &conversation.id).await.unwrap();
+        assert_eq!(switched.acp_config_json, None);
     }
 
     #[tokio::test]

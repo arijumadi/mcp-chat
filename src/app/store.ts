@@ -1544,6 +1544,13 @@ export function applyCoreEvent(
     }
     case "conversation_updated": {
       void get().refreshConversations();
+      if (event.conversationId === get().activeId) {
+        const active = get().conversations.find((item) => item.id === event.conversationId);
+        if (active?.acpAgent) {
+          void get().refreshAgentConfig(event.conversationId);
+          void get().refreshAgentCommands(event.conversationId);
+        }
+      }
       break;
     }
     case "resync": {

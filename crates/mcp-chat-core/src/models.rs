@@ -27,6 +27,10 @@ pub struct Conversation {
     /// The ACP `sessionId` returned by `session/new`. Only valid while the
     /// process for that session is alive.
     pub acp_session_id: Option<String>,
+    /// JSON object of `{config_id: value}` selections remembered for this
+    /// conversation's bound ACP agent. Internal persistence; not exposed to UI.
+    #[serde(skip)]
+    pub acp_config_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

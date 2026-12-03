@@ -294,22 +294,47 @@ impl ChatEngine {
             self.acp.get(conversation_id).await.ok_or_else(|| {
                 CoreError::Message("This chat has no live ACP session yet.".into())
             })?;
-        session
-            .set_config(config_id, value)
+        let options = session
+            .set_config_and_wait(config_id, value)
+            .await
             .map_err(|error| CoreError::Message(error.user_message()))?;
-        // The answer arrives asynchronously; give the pump a moment to apply it
-        // so the caller can return the new list instead of the old one.
-        for _ in 0..40 {
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            let now = session.config_options();
-            if now
-                .iter()
-                .any(|option| option.id == config_id && option.current_value == value)
+
+        if let Ok(conversation) = conversations::get(&self.db.pool, conversation_id).await {
+            let mut conv_map =
+                acp_turn::parse_acp_config_map(conversation.acp_config_json.as_deref());
+            conv_map.insert(config_id.to_owned(), value.to_owned());
+            if let Ok(json) = serde_json::to_string(&conv_map) {
+                let _ = conversations::set_acp_config(&self.db.pool, conversation_id, Some(&json))
+                    .await;
+            }
+            if let Some(slug) = conversation
+                .acp_agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|slug| !slug.is_empty())
             {
-                return Ok(now);
+                let should_remember_default = options
+                    .iter()
+                    .find(|option| option.id == config_id)
+                    .is_some_and(acp_turn::is_agent_default_category);
+                if should_remember_default {
+                    let key = acp_turn::agent_default_config_key(slug);
+                    let mut agent_map = acp_turn::parse_acp_config_map(
+                        settings::get(&self.db.pool, &key)
+                            .await
+                            .ok()
+                            .flatten()
+                            .as_deref(),
+                    );
+                    agent_map.insert(config_id.to_owned(), value.to_owned());
+                    if let Ok(json) = serde_json::to_string(&agent_map) {
+                        let _ = settings::set(&self.db.pool, &key, &json).await;
+                    }
+                }
             }
         }
-        Ok(session.config_options())
+
+        Ok(options)
     }
 
     /// Start an agent, initialize it, open a session, then close it.

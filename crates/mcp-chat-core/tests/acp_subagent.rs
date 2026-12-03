@@ -899,3 +899,78 @@ async fn compact_now_works_on_an_acp_chat_and_resets_session() {
         "second post-compaction turn must not repeat handoff: {turn_two}"
     );
 }
+
+#[tokio::test]
+async fn acp_config_persists_across_reopen_and_for_new_chats() {
+    let harness = Harness::new().await;
+    harness.register_agent("mock", "echo").await;
+
+    harness
+        .engine
+        .set_conversation_agent(&harness.parent_id, Some("mock"))
+        .await
+        .unwrap();
+    wait_for_sessions(&harness, 1).await;
+
+    let initial = harness.engine.agent_config(&harness.parent_id).await;
+    assert_eq!(
+        initial
+            .iter()
+            .find(|option| option.id == "model")
+            .map(|option| option.current_value.as_str()),
+        Some("mock-model-a")
+    );
+
+    let updated = harness
+        .engine
+        .set_agent_config(&harness.parent_id, "model", "mock-model-b")
+        .await
+        .unwrap();
+    assert_eq!(
+        updated
+            .iter()
+            .find(|option| option.id == "model")
+            .map(|option| option.current_value.as_str()),
+        Some("mock-model-b")
+    );
+
+    // Simulate a server restart: drop the live process, then reopen/resume.
+    harness.engine.close_acp_session(&harness.parent_id).await;
+    harness
+        .engine
+        .reopen_acp_session_if_bound(&harness.parent_id)
+        .await;
+    wait_for_sessions(&harness, 1).await;
+
+    let restored = harness.engine.agent_config(&harness.parent_id).await;
+    assert_eq!(
+        restored
+            .iter()
+            .find(|option| option.id == "model")
+            .map(|option| option.current_value.as_str()),
+        Some("mock-model-b"),
+        "reopening an existing chat must restore its saved model"
+    );
+
+    // A brand-new chat using the same agent should also start on the
+    // remembered model instead of reverting to the agent's built-in default.
+    let second = conversations::create(&harness.db.pool, "Second ACP", None, None)
+        .await
+        .unwrap();
+    harness
+        .engine
+        .set_conversation_agent(&second.id, Some("mock"))
+        .await
+        .unwrap();
+    wait_for_sessions(&harness, 2).await;
+
+    let inherited = harness.engine.agent_config(&second.id).await;
+    assert_eq!(
+        inherited
+            .iter()
+            .find(|option| option.id == "model")
+            .map(|option| option.current_value.as_str()),
+        Some("mock-model-b"),
+        "a new chat on the same agent should inherit the remembered model"
+    );
+}
