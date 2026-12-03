@@ -220,12 +220,12 @@ export function AcpAgentsSettings() {
             return (
               <div
                 key={agent.id}
-                className="rounded-lg border p-3"
+                className="min-w-0 rounded-lg border p-3"
                 style={{ borderColor: "var(--border)" }}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[12.5px] font-medium">{agent.name}</span>
                       <code
                         className="rounded px-1.5 py-0.5 text-[10.5px]"

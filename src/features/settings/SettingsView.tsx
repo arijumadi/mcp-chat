@@ -271,8 +271,8 @@ export function SettingsView() {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto w-full max-w-[920px] px-5 py-6 md:grid md:grid-cols-[204px_minmax(0,1fr)] md:gap-8 md:px-6 md:py-7">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div className="mx-auto w-full max-w-[920px] px-4 py-5 md:grid md:grid-cols-[204px_minmax(0,1fr)] md:gap-8 md:px-6 md:py-7">
           <SettingsNav
             tab={tab}
             onChange={setTab}
@@ -282,7 +282,7 @@ export function SettingsView() {
             role="tabpanel"
             id={`settings-panel-${tab}`}
             aria-labelledby={`settings-tab-${tab}`}
-            className="min-w-0 max-w-[660px]"
+            className="min-w-0 w-full max-w-[660px]"
           >
             {tab === "models" ? (
               <>
@@ -305,7 +305,7 @@ export function SettingsView() {
               </Button>
             }
           >
-            <div className="grid gap-2">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
               {providers.length === 0 ? (
                 <div
                   className="rounded-xl border px-4 py-6 text-center text-[12.5px]"
@@ -317,12 +317,12 @@ export function SettingsView() {
                 providers.map((provider) => (
                   <div
                     key={provider.id}
-                    className="rounded-xl border px-4 py-3"
+                    className="min-w-0 rounded-xl border px-4 py-3"
                     style={{ borderColor: "var(--border)", background: "var(--panel)" }}
                   >
                     <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-[13.5px] font-medium">{provider.name}</span>
                           <span
                             className="rounded border px-1.5 py-0.5 text-[10.5px]"
@@ -530,7 +530,7 @@ export function SettingsView() {
             title="Context management"
             description="Compaction summarizes older turns and keeps the most recent tokens verbatim."
           >
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 block text-[11.5px]" style={{ color: "var(--muted)" }}>
                   Keep recent tokens
@@ -1056,7 +1056,7 @@ function SettingsNav({
 
   return (
     <nav
-      className="mb-5 flex gap-1 overflow-x-auto pb-2 md:sticky md:top-6 md:mb-0 md:flex-col md:self-start md:overflow-visible md:pb-0"
+      className="mb-5 flex min-w-0 max-w-full gap-1 overflow-x-auto pb-2 md:sticky md:top-6 md:mb-0 md:flex-col md:self-start md:overflow-visible md:pb-0"
       aria-label="Settings categories"
       role="tablist"
     >

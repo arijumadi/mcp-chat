@@ -54,13 +54,15 @@ export function WorkspacePicker({
   }, [openPicker]);
 
   const apply = async (path: string) => {
-    if (!path.trim()) return;
+    const trimmed = path.trim();
+    if (!trimmed) return;
     setSaving(true);
     setError(null);
     try {
       const id = conversation?.id ?? (await ensureConversation());
       if (!id) return;
-      await setWorkspace(id, path);
+      await setWorkspace(id, trimmed);
+      setManualPath("");
       setOpenPicker(false);
       toast("Workspace updated for this chat.", "info");
     } catch (error) {
@@ -80,9 +82,6 @@ export function WorkspacePicker({
       return;
     }
     if (browser) {
-      // No native folder dialog, and the browser cannot see the server's
-      // filesystem anyway. The path has to be typed, and the server validates
-      // it before saving.
       await apply(manualPath);
       return;
     }
@@ -101,7 +100,7 @@ export function WorkspacePicker({
   const choices = recent.filter((path) => path !== current);
 
   return (
-    <div ref={ref} className="relative min-w-0 shrink">
+    <div ref={ref} className="min-w-0 shrink sm:relative">
       <button
         type="button"
         onClick={() => setOpenPicker((value) => !value)}
@@ -119,7 +118,7 @@ export function WorkspacePicker({
 
       {openPicker ? (
         <div
-          className="animate-in absolute bottom-full left-0 z-30 mb-1.5 w-[360px] rounded-xl border p-3 shadow-xl"
+          className="animate-in absolute inset-x-0 bottom-full z-30 mb-1.5 max-h-[min(55vh,420px)] overflow-y-auto overscroll-contain rounded-xl border p-3 shadow-xl sm:inset-x-auto sm:left-0 sm:w-[360px]"
           style={{ background: "var(--panel)", borderColor: "var(--border)" }}
         >
           <div className="text-[12.5px] font-medium">Workspace for this chat</div>
@@ -136,7 +135,7 @@ export function WorkspacePicker({
                 className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px]"
                 style={{ background: "var(--panel-2)" }}
               >
-                <Check size={12} style={{ color: "var(--accent)" }} />
+                <Check size={12} className="shrink-0" style={{ color: "var(--accent)" }} />
                 <span className="min-w-0 flex-1 truncate">{current}</span>
               </div>
             ) : null}
@@ -145,9 +144,9 @@ export function WorkspacePicker({
                 key={path}
                 type="button"
                 onClick={() => void apply(path)}
-                className="focus-ring flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition hover:bg-[var(--panel-2)]"
+                className="focus-ring flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition hover:bg-[var(--panel-2)]"
               >
-                <Folder size={12} style={{ color: "var(--faint)" }} />
+                <Folder size={12} className="shrink-0" style={{ color: "var(--faint)" }} />
                 <span className="min-w-0 flex-1 truncate">{path}</span>
               </button>
             ))}
@@ -161,15 +160,15 @@ export function WorkspacePicker({
               {error}
             </div>
           ) : null}
-          {browser ? (
-            <div className="mt-2.5 grid gap-1.5">
-              <label
-                className="text-[10.5px] font-medium"
-                style={{ color: "var(--muted)" }}
-                htmlFor="workspace-path"
-              >
-                Folder on the server
-              </label>
+          <div className="mt-2.5 grid gap-1.5">
+            <label
+              className="text-[10.5px] font-medium"
+              style={{ color: "var(--muted)" }}
+              htmlFor="workspace-path"
+            >
+              {browser ? "Folder on the server" : "Folder path"}
+            </label>
+            <div className="flex items-center gap-1.5">
               <input
                 id="workspace-path"
                 value={manualPath}
@@ -182,26 +181,37 @@ export function WorkspacePicker({
                 }}
                 placeholder={appInfo?.workspaceDir ?? "/srv/project"}
                 spellCheck={false}
-                className="focus-ring w-full rounded-lg border px-2 py-1.5 font-mono text-[11.5px] outline-none"
+                className="focus-ring min-w-0 flex-1 rounded-lg border px-2 py-1.5 font-mono text-[11.5px] outline-none"
                 style={{
                   background: "var(--panel-2)",
                   borderColor: "var(--border)",
                   color: "var(--fg)",
                 }}
               />
+              <button
+                type="button"
+                onClick={() => void apply(manualPath)}
+                disabled={saving || !manualPath.trim()}
+                className="focus-ring flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium transition hover:bg-[var(--panel-2)] disabled:cursor-not-allowed disabled:opacity-45"
+                style={{ borderColor: "var(--border)", color: "var(--accent)" }}
+              >
+                {saving ? <Loader2 size={12} className="animate-spin" /> : "Use path"}
+              </button>
             </div>
-          ) : null}
+          </div>
           <div className="mt-3 flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => void choose()}
-              disabled={saving}
-              className="focus-ring flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-medium transition hover:bg-[var(--panel-2)] disabled:opacity-50"
-              style={{ color: "var(--accent)" }}
-            >
-              {saving ? <Loader2 size={12} className="animate-spin" /> : <Folder size={12} />}
-              {browser ? "Use this path" : "Choose folder…"}
-            </button>
+            {!browser ? (
+              <button
+                type="button"
+                onClick={() => void choose()}
+                disabled={saving}
+                className="focus-ring flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-medium transition hover:bg-[var(--panel-2)] disabled:opacity-50"
+                style={{ color: "var(--accent)" }}
+              >
+                {saving ? <Loader2 size={12} className="animate-spin" /> : <Folder size={12} />}
+                Choose folder…
+              </button>
+            ) : null}
             {appInfo?.workspaceDir && appInfo.workspaceDir !== current ? (
               <button
                 type="button"

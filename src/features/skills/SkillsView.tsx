@@ -92,15 +92,15 @@ export function SkillsView() {
         >
           <ArrowLeft size={16} />
         </button>
-        <div className="ml-1 flex min-w-0 items-baseline gap-2.5">
-          <div className="text-[13.5px] font-medium">Skills</div>
+        <div className="ml-1 flex min-w-0 flex-1 items-baseline gap-2.5">
+          <div className="truncate text-[13.5px] font-medium">Skills</div>
           <div className="hidden truncate text-[11px] sm:block" style={{ color: "var(--faint)" }}>
             reusable workflows the model can load on demand
           </div>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <span
-            className="rounded-full border px-2.5 py-0.5 text-[11px] tabular-nums"
+            className="whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] tabular-nums sm:px-2.5"
             style={{
               borderColor: "var(--border)",
               background: "var(--panel)",
@@ -112,6 +112,7 @@ export function SkillsView() {
           <Button
             size="sm"
             variant="ghost"
+            className="whitespace-nowrap"
             icon={<RefreshCw size={12} className={loading ? "animate-spin" : ""} />}
             onClick={() => void load()}
             disabled={loading}
@@ -121,8 +122,8 @@ export function SkillsView() {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto w-full max-w-[860px] px-6 py-7">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div className="mx-auto w-full max-w-[860px] px-4 py-5 sm:px-6 sm:py-7">
           <div
             className="mb-4 rounded-xl border px-4 py-3"
             style={{ borderColor: "var(--border)", background: "var(--panel)" }}
@@ -156,13 +157,13 @@ export function SkillsView() {
               </p>
             </div>
           ) : (
-            <div className="grid gap-2.5">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
               {skills.map((skill) => {
                 const isSaving = saving.has(skill.name);
                 return (
                   <div
                     key={skill.name}
-                    className="rounded-xl border px-4 py-3.5 transition hover:border-[var(--border-strong)]"
+                    className="min-w-0 rounded-xl border px-3.5 py-3 transition hover:border-[var(--border-strong)] sm:px-4 sm:py-3.5"
                     style={{
                       borderColor: "var(--border)",
                       background: "var(--panel)",

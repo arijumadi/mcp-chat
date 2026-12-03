@@ -78,7 +78,7 @@ export function ChatView() {
     <div className="flex h-full min-w-0 flex-1">
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <header
-          className="flex h-12 shrink-0 items-center gap-1.5 border-b px-3"
+          className="relative flex h-12 shrink-0 items-center gap-1.5 border-b px-3"
           style={{ background: "var(--bg)", borderColor: "var(--border)" }}
         >
           {!sidebarOpen ? (
@@ -154,7 +154,7 @@ export function ChatView() {
               </span>
             ) : null}
           </div>
-          <div className="flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={() => setWorkspaceOpen((open) => !open)}
@@ -292,10 +292,10 @@ function EmptyChat({
             <PanelLeft size={16} />
           </button>
         ) : null}
-        <div className="ml-1 text-[12px] font-medium" style={{ color: "var(--muted)" }}>
+        <div className="ml-1 min-w-0 flex-1 truncate text-[12px] font-medium" style={{ color: "var(--muted)" }}>
           New conversation
         </div>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
           <Button size="sm" variant="ghost" icon={<Plug size={13} />} onClick={onServers}>
             Servers
           </Button>

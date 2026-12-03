@@ -243,4 +243,22 @@ describe("Composer", () => {
     expect(openCompact).toHaveBeenCalledWith("keep the api schema");
     expect(sendMessage).not.toHaveBeenCalled();
   });
+
+  it("shows Auto-approve in Jarvis mode and hides it in ACP mode", () => {
+    useApp.setState({
+      providers: [provider],
+      status: "idle",
+      step: null,
+      limitReached: false,
+      continueTurn: vi.fn(),
+      draft: "",
+      pendingAttachments: [],
+    });
+
+    const { rerender } = render(<Composer conversation={conversation} />);
+    expect(screen.getByRole("button", { name: "Auto" })).toBeInTheDocument();
+
+    rerender(<Composer conversation={{ ...conversation, acpAgent: "antigravity" }} />);
+    expect(screen.queryByRole("button", { name: "Auto" })).not.toBeInTheDocument();
+  });
 });

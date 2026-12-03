@@ -46,7 +46,7 @@ export function ReasoningPicker({
   };
 
   return (
-    <div ref={ref} className="relative min-w-0 shrink">
+    <div ref={ref} className="min-w-0 shrink sm:relative">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -67,7 +67,7 @@ export function ReasoningPicker({
 
       {open ? (
         <div
-          className="animate-in absolute bottom-full left-0 z-30 mb-1.5 w-[270px] rounded-xl border p-3 shadow-xl"
+          className="animate-in absolute inset-x-0 bottom-full z-30 mb-1.5 max-h-[min(55vh,400px)] overflow-y-auto overscroll-contain rounded-xl border p-3 shadow-xl sm:inset-x-auto sm:left-0 sm:w-[270px]"
           style={{ background: "var(--panel)", borderColor: "var(--border)" }}
         >
           <div className="mb-1 text-[12.5px] font-medium">Reasoning effort</div>

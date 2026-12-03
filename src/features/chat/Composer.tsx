@@ -70,9 +70,18 @@ export function Composer({ conversation }: { conversation: Conversation | null }
   const [dragCount, setDragCount] = useState(0);
   const active = BUSY_STATUSES.includes(status);
   const agentCommands = useApp((state) => state.agentCommands);
+  const agentConfig = useApp((state) => state.agentConfig);
   const refreshAgentCommands = useApp((state) => state.refreshAgentCommands);
   const refreshAgentConfig = useApp((state) => state.refreshAgentConfig);
   const isAcp = Boolean(conversation?.acpAgent);
+  const hasSecondaryAgentConfig =
+    isAcp &&
+    agentConfig.some(
+      (option) =>
+        option.kind === "select" &&
+        option.choices.length > 0 &&
+        !["model", "thought_level"].includes(option.category ?? option.id),
+    );
   const disabled = providers.length === 0;
   const hasContent =
     value.trim().length > 0 || pendingAttachments.length > 0 || contexts.length > 0;
@@ -532,7 +541,7 @@ export function Composer({ conversation }: { conversation: Conversation | null }
             title="Enter to send · Shift+Enter for a new line · drop or paste files"
             aria-label="Message"
           />
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 px-0.5 sm:flex-nowrap">
+          <div className="relative mt-1 flex min-w-0 flex-wrap items-center gap-1 px-0.5 sm:flex-nowrap">
             <button
               type="button"
               onClick={() => void chooseFiles()}
@@ -607,7 +616,7 @@ export function Composer({ conversation }: { conversation: Conversation | null }
           Layer 2: compact per-chat pickers on the left and live session/context
           telemetry on the right without redundant static instructions.
         */}
-        <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">
+        <div className="relative mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">
           <div className="flex min-w-0 flex-wrap items-center gap-1">
             {conversation?.acpAgent ? (
               <AgentConfigPicker
@@ -616,10 +625,14 @@ export function Composer({ conversation }: { conversation: Conversation | null }
                 withoutCategories={["model", "thought_level"]}
               />
             ) : (
-              <ReasoningPicker conversation={conversation} disabled={active} />
+              <>
+                <ReasoningPicker conversation={conversation} disabled={active} />
+                <AutoApproveButton />
+              </>
             )}
-            <AutoApproveButton />
-            <span className="mx-0.5 hidden h-3 w-px sm:block" style={{ background: "var(--border)" }} />
+            {!isAcp || hasSecondaryAgentConfig ? (
+              <span className="mx-0.5 hidden h-3 w-px sm:block" style={{ background: "var(--border)" }} />
+            ) : null}
             <AgentPicker conversation={conversation} disabled={active} />
             {conversation?.acpAgent ? (
               <button

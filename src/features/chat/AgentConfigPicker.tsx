@@ -58,7 +58,7 @@ export function AgentConfigPicker({
   return (
     <div ref={ref} className="flex min-w-0 items-center gap-1">
       {selectable.map((option) => (
-        <div key={option.id} className="relative min-w-0 shrink">
+        <div key={option.id} className="min-w-0 shrink sm:relative">
           <button
             type="button"
             onClick={() => setOpen((value) => (value === option.id ? null : option.id))}
@@ -83,7 +83,7 @@ export function AgentConfigPicker({
           </button>
           {open === option.id ? (
             <div
-              className="absolute bottom-full left-0 z-30 mb-1 max-h-[min(50vh,320px)] w-[260px] overflow-y-auto overscroll-contain rounded-xl border p-1 shadow-xl"
+              className="absolute inset-x-0 bottom-full z-30 mb-1 max-h-[min(50vh,320px)] overflow-y-auto overscroll-contain rounded-xl border p-1 shadow-xl sm:inset-x-auto sm:left-0 sm:w-[260px]"
               style={{ background: "var(--panel)", borderColor: "var(--border)" }}
             >
               {option.choices.map((choice) => {

@@ -59,7 +59,7 @@ export function ModelPicker({
   };
 
   return (
-    <div ref={ref} className="relative min-w-0 shrink">
+    <div ref={ref} className="min-w-0 shrink sm:relative">
       <button
         onClick={() => setOpen((value) => !value)}
         disabled={disabled}
@@ -89,7 +89,7 @@ export function ModelPicker({
 
       {open ? (
         <div
-          className="animate-in absolute bottom-full left-0 z-30 mb-1.5 w-[320px] rounded-xl border p-3 shadow-xl"
+          className="animate-in absolute inset-x-0 bottom-full z-30 mb-1.5 max-h-[min(60vh,460px)] overflow-y-auto overscroll-contain rounded-xl border p-3 shadow-xl sm:inset-x-auto sm:left-0 sm:w-[320px]"
           style={{ background: "var(--panel)", borderColor: "var(--border)" }}
         >
           {providers.length === 0 ? (

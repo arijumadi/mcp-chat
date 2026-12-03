@@ -92,7 +92,7 @@ export function AppearanceSettings() {
             step={FONT_SIZE.step}
             value={appearance.fontSize}
             onChange={(event) => void setAppearance({ fontSize: Number(event.target.value) })}
-            className="focus-ring w-56 accent-[var(--accent)]"
+            className="focus-ring min-w-0 flex-1 max-w-56 accent-[var(--accent)]"
           />
           <span className="w-12 text-[12.5px] tabular-nums" style={{ color: "var(--muted)" }}>
             {appearance.fontSize}px

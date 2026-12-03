@@ -106,7 +106,7 @@ export function ConversationTools({
   };
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="sm:relative">
       <button
         type="button"
         onClick={toggleOpen}
@@ -142,7 +142,7 @@ export function ConversationTools({
 
       {open ? (
         <div
-          className="animate-in absolute top-full right-0 z-30 mt-1.5 w-[360px] rounded-xl border p-3 shadow-xl"
+          className="animate-in absolute inset-x-2 top-full z-30 mt-1.5 max-h-[min(65vh,420px)] overflow-y-auto overscroll-contain rounded-xl border p-3 shadow-xl sm:inset-x-auto sm:right-0 sm:w-[360px]"
           style={{ background: "var(--panel)", borderColor: "var(--border)" }}
         >
           {loading ? (

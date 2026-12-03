@@ -155,16 +155,17 @@ export function ServersView() {
         >
           <ArrowLeft size={16} />
         </button>
-        <div className="ml-1 flex min-w-0 items-baseline gap-2.5">
-          <div className="text-[13.5px] font-medium">MCP servers</div>
+        <div className="ml-1 flex min-w-0 flex-1 items-baseline gap-2.5">
+          <div className="truncate text-[13.5px] font-medium">MCP servers</div>
           <div className="hidden truncate text-[11px] sm:block" style={{ color: "var(--faint)" }}>
             remote HTTP + local stdio (npx) · manual approval by default
           </div>
         </div>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
           <Button
             size="sm"
             variant="ghost"
+            className="whitespace-nowrap"
             icon={<RefreshCw size={12} className={refreshing === "*" ? "animate-spin" : ""} />}
             onClick={() => void refreshAll()}
             disabled={servers.length === 0}
@@ -174,6 +175,7 @@ export function ServersView() {
           <Button
             size="sm"
             variant="primary"
+            className="whitespace-nowrap"
             icon={<Plus size={13} />}
             onClick={() => {
               setEditing(null);
@@ -185,8 +187,8 @@ export function ServersView() {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto w-full max-w-[860px] px-6 py-7">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div className="mx-auto w-full max-w-[860px] px-4 py-5 sm:px-6 sm:py-7">
           {servers.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20 text-center">
               <div
@@ -213,13 +215,13 @@ export function ServersView() {
               </Button>
             </div>
           ) : (
-            <div className="grid gap-2.5">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
               {servers.map((server) => {
                 const expandedTools = tools[server.id];
                 return (
                   <div
                     key={server.id}
-                    className="overflow-hidden rounded-xl border transition hover:border-[var(--border-strong)]"
+                    className="min-w-0 overflow-hidden rounded-xl border transition hover:border-[var(--border-strong)]"
                     style={{ borderColor: "var(--border)", background: "var(--panel)" }}
                   >
                     <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">
