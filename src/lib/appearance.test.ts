@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  CLIENT_STORAGE_KEYS,
   DEFAULT_APPEARANCE,
   FONT_SIZE,
+  SETTING_KEYS,
   appearanceSettings,
   applyAppearance,
+  mergeClientAppearanceSettings,
   readAppearance,
+  readClientAppearanceSettings,
+  readTheme,
+  saveClientAppearance,
+  saveClientTheme,
   widthPx,
 } from "./appearance";
 
@@ -71,5 +78,77 @@ describe("applyAppearance", () => {
     expect(root.dataset.density).toBe("comfortable");
     expect(root.style.getPropertyValue("--chat-fs")).toBe("15px");
     expect(root.style.getPropertyValue("--chat-width")).toBe("760px");
+  });
+});
+
+function memoryStorage(initial: Record<string, string> = {}): Storage {
+  const data = new Map(Object.entries(initial));
+  return {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (key: string) => data.get(key) ?? null,
+    key: (index: number) => [...data.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      data.set(key, String(value));
+    },
+  };
+}
+
+describe("client appearance storage", () => {
+  it("normalizes theme values and falls back to system", () => {
+    expect(readTheme({})).toBe("system");
+    expect(readTheme({ theme: "dark" })).toBe("dark");
+    expect(readTheme({ theme: "light" })).toBe("light");
+    expect(readTheme({ theme: "sepia" })).toBe("system");
+  });
+
+  it("reads only valid client overrides and leaves unset keys to server fallback", () => {
+    const storage = memoryStorage({
+      [CLIENT_STORAGE_KEYS.theme]: "dark",
+      [CLIENT_STORAGE_KEYS.fontSize]: "400",
+      [CLIENT_STORAGE_KEYS.density]: "invalid",
+    });
+
+    expect(readClientAppearanceSettings(storage)).toEqual({
+      [SETTING_KEYS.theme]: "dark",
+      [SETTING_KEYS.fontSize]: String(FONT_SIZE.max),
+    });
+
+    expect(
+      mergeClientAppearanceSettings(
+        {
+          [SETTING_KEYS.theme]: "light",
+          [SETTING_KEYS.density]: "compact",
+          [SETTING_KEYS.fontSize]: "14",
+          [SETTING_KEYS.chatWidth]: "wide",
+          "notifications.enabled": "1",
+        },
+        storage,
+      ),
+    ).toEqual({
+      [SETTING_KEYS.theme]: "dark",
+      [SETTING_KEYS.density]: "compact",
+      [SETTING_KEYS.fontSize]: String(FONT_SIZE.max),
+      [SETTING_KEYS.chatWidth]: "wide",
+      "notifications.enabled": "1",
+    });
+  });
+
+  it("round-trips saved appearance and theme", () => {
+    const storage = memoryStorage();
+    saveClientAppearance({ density: "compact", fontSize: 18, chatWidth: "narrow" }, storage);
+    saveClientTheme("light", storage);
+
+    expect(readClientAppearanceSettings(storage)).toEqual({
+      [SETTING_KEYS.theme]: "light",
+      [SETTING_KEYS.density]: "compact",
+      [SETTING_KEYS.fontSize]: "18",
+      [SETTING_KEYS.chatWidth]: "narrow",
+    });
   });
 });

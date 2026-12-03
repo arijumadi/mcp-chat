@@ -38,6 +38,7 @@ import { AppearanceSettings, ShortcutList } from "./AppearanceSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { AcpAgentsSettings } from "./AcpAgentsSettings";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/defaults";
+import { readTheme } from "@/lib/appearance";
 
 type SettingsTab =
   | "models"
@@ -112,7 +113,7 @@ export function SettingsView() {
     setBufferTokens(Number(compactionBufferSetting ?? 0));
   }, [compactionKeepSetting, compactionBufferSetting]);
 
-  const theme = (settings.theme as "system" | "light" | "dark") ?? "system";
+  const theme = readTheme(settings);
   const checkOnStartup = settings["update.check_on_startup"] !== "0";
   const autoInstall = settings["update.auto_install"] === "1";
 
@@ -420,7 +421,7 @@ export function SettingsView() {
               <Section
                 id="appearance"
             title="Appearance"
-            description="Theme, density, text size and chat width. The interface follows the system theme by default."
+            description="Theme, density, text size and chat width. Saved per device; follows the system theme by default."
           >
             <div className="flex flex-wrap gap-2">
               {(

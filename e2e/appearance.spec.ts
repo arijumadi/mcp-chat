@@ -94,15 +94,19 @@ test("the width setting changes how wide the transcript can grow", async ({ page
 test("settings are remembered after a reload", async ({ page }) => {
   await openDemo(page);
   await openAppearance(page);
+  await page.getByRole("button", { name: "Dark" }).click();
   await page.getByRole("radio", { name: "Compact" }).click();
   await page.getByRole("radio", { name: "Wide" }).click();
   await page.getByRole("slider", { name: "Chat text size" }).fill("17");
 
   await page.reload();
   await expect(page.getByText("Welcome to Jarvis").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
   expect(await page.evaluate(() => document.documentElement.dataset.density)).toBe("compact");
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--chat-fs"))).toBe("17px");
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--chat-width"))).toBe("960px");
+  expect(await page.evaluate(() => window.localStorage.getItem("jarvis.ui.theme"))).toBe("dark");
+  expect(await page.evaluate(() => window.localStorage.getItem("jarvis.ui.fontSize"))).toBe("17");
 });
 
 test("reset puts everything back", async ({ page }) => {

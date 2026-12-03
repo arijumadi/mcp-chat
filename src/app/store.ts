@@ -1,9 +1,16 @@
 import { maybeNotify, notificationsEnabled, primeNotifications } from "@/lib/notify";
 import {
+  SETTING_KEYS,
   appearanceSettings,
   applyAppearance,
+  mergeClientAppearanceSettings,
   readAppearance,
+  readClientAppearanceSettings,
+  readTheme,
+  saveClientAppearance,
+  saveClientTheme,
   type Appearance,
+  type Theme,
 } from "@/lib/appearance";
 import { create } from "zustand";
 import { call, subscribe } from "@/lib/ipc";
@@ -41,7 +48,7 @@ export const BUSY_STATUSES: readonly TurnStatus[] = [
   "waiting_approval",
   "running_tool",
 ];
-export type Theme = "system" | "light" | "dark";
+export type { Theme };
 
 export interface ToastAction {
   label: string;
@@ -258,6 +265,19 @@ export const useApp = create<AppStore>()((set, get) => ({
     if (get().booted || initializing) return;
     initializing = true;
     try {
+      // Apply any per-device theme/appearance immediately before awaiting IPC calls.
+      const localAppearance = readClientAppearanceSettings();
+      if (localAppearance[SETTING_KEYS.theme]) {
+        applyTheme(readTheme(localAppearance));
+      }
+      if (
+        localAppearance[SETTING_KEYS.density] ||
+        localAppearance[SETTING_KEYS.fontSize] ||
+        localAppearance[SETTING_KEYS.chatWidth]
+      ) {
+        applyAppearance(readAppearance(localAppearance));
+      }
+
       // Subscribing is inside the guard on purpose: an event listener that
       // never registers must not leave the app on the boot skeleton with no
       // message, which is indistinguishable from a blank window.
@@ -271,19 +291,20 @@ export const useApp = create<AppStore>()((set, get) => ({
         call<Record<string, string>>("list_settings"),
         call<Conversation[]>("list_conversations", { limit: 200, offset: 0 }),
       ]);
-      applyTheme((settings.theme as Theme) ?? "system");
-      applyAppearance(readAppearance(settings));
+      const mergedSettings = mergeClientAppearanceSettings(settings);
+      applyTheme(readTheme(mergedSettings));
+      applyAppearance(readAppearance(mergedSettings));
       set({
         appInfo,
         providers,
         servers,
-        settings,
+        settings: mergedSettings,
         conversations,
         conversationLimit: 200,
         conversationHasMore: conversations.length >= 200,
         booted: true,
       });
-      if (settings["update.check_on_startup"] !== "0") {
+      if (mergedSettings["update.check_on_startup"] !== "0") {
         void get().checkForUpdate(false);
       }
     } catch (error) {
@@ -390,7 +411,8 @@ export const useApp = create<AppStore>()((set, get) => ({
 
   async refreshSettings() {
     try {
-      set({ settings: await call<Record<string, string>>("list_settings") });
+      const serverSettings = await call<Record<string, string>>("list_settings");
+      set({ settings: mergeClientAppearanceSettings(serverSettings) });
     } catch (error) {
       get().toast(String(error), "error");
     }
@@ -1263,19 +1285,18 @@ export const useApp = create<AppStore>()((set, get) => ({
     applyAppearance(appearance);
     set((state) => ({ settings: { ...state.settings, ...appearanceSettings(appearance) } }));
     try {
-      for (const [key, value] of Object.entries(appearanceSettings(appearance))) {
-        await call("set_setting", { key, value });
-      }
+      saveClientAppearance(appearance);
     } catch (error) {
       get().toast(String(error), "error");
     }
   },
 
   async setTheme(theme) {
-    applyTheme(theme);
-    set((state) => ({ settings: { ...state.settings, theme } }));
+    const normalized = readTheme({ theme });
+    applyTheme(normalized);
+    set((state) => ({ settings: { ...state.settings, theme: normalized } }));
     try {
-      await call("set_setting", { key: "theme", value: theme });
+      saveClientTheme(normalized);
     } catch (error) {
       get().toast(String(error), "error");
     }
