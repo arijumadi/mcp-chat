@@ -158,6 +158,7 @@ export function ChatView() {
             <button
               type="button"
               onClick={() => setWorkspaceOpen((open) => !open)}
+              aria-expanded={workspaceOpen}
               className={cn(
                 "focus-ring rounded-lg p-1.5 transition hover:bg-[var(--panel-2)]",
                 workspaceOpen && "bg-[var(--panel-2)]",
@@ -201,9 +202,11 @@ export function ChatView() {
           <Composer conversation={conversation} />
         )}
       </div>
-      {workspaceOpen ? (
-        <WorkspacePanel conversation={conversation} onClose={() => setWorkspaceOpen(false)} />
-      ) : null}
+      <WorkspacePanel
+        open={workspaceOpen}
+        conversation={conversation}
+        onClose={() => setWorkspaceOpen(false)}
+      />
     </div>
   );
 }

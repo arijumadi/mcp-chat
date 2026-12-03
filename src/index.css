@@ -513,10 +513,39 @@ button {
 
 /* File tree and code preview beside the chat. On narrower windows it becomes
    a full-screen drawer instead of squeezing the conversation to a sliver. */
+.workspace-shell {
+  position: relative;
+  height: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
+  width: 0;
+  min-width: 0;
+  --workspace-resolved-width: max(
+    420px,
+    min(var(--workspace-width, 50vw), 900px, calc(100vw - 420px))
+  );
+}
+
+.workspace-shell[data-open="true"] {
+  width: var(--workspace-resolved-width);
+}
+
 .workspace-panel {
   position: relative;
-  width: min(var(--workspace-width, 50vw), 900px, calc(100vw - 420px));
+  width: var(--workspace-resolved-width);
   min-width: 420px;
+  height: 100%;
+}
+
+.workspace-shell[data-open="false"] .workspace-panel {
+  pointer-events: none;
+  transform: translateX(12px);
+  opacity: 0;
+}
+
+.workspace-shell[data-open="true"] .workspace-panel {
+  transform: translateX(0);
+  opacity: 1;
 }
 
 .workspace-tree {
@@ -579,6 +608,13 @@ button {
 }
 
 @media (max-width: 1100px) {
+  .workspace-shell,
+  .workspace-shell[data-open="true"] {
+    width: 0;
+    height: auto;
+    overflow: visible;
+  }
+
   .workspace-panel {
     position: fixed;
     inset: 0;
@@ -586,6 +622,10 @@ button {
     width: 100%;
     min-width: 0;
     border-left: 0;
+  }
+
+  .workspace-shell[data-open="false"] .workspace-panel {
+    transform: translateX(100%);
   }
 
   .workspace-panel-resize {
@@ -636,11 +676,13 @@ button {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .sidebar-shell {
+  .sidebar-shell,
+  .workspace-shell {
     transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .sidebar-panel {
+  .sidebar-panel,
+  .workspace-panel {
     transition:
       transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 180ms ease;

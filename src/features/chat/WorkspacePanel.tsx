@@ -75,10 +75,12 @@ function rangeLabel(selection: Selection | null): string {
 function ResizeHandle({
   label,
   onResize,
+  onResizingChange,
   className,
 }: {
   label: string;
   onResize: (delta: number) => void;
+  onResizingChange?: (resizing: boolean) => void;
   className?: string;
 }) {
   const lastX = useRef(0);
@@ -93,6 +95,7 @@ function ResizeHandle({
         event.preventDefault();
         lastX.current = event.clientX;
         event.currentTarget.setPointerCapture(event.pointerId);
+        onResizingChange?.(true);
       }}
       onPointerMove={(event) => {
         if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
@@ -105,11 +108,13 @@ function ResizeHandle({
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
+        onResizingChange?.(false);
       }}
       onPointerCancel={(event) => {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
+        onResizingChange?.(false);
       }}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") {
@@ -190,9 +195,11 @@ function TreeRow({
 }
 
 export function WorkspacePanel({
+  open = true,
   conversation,
   onClose,
 }: {
+  open?: boolean;
   conversation: Conversation;
   onClose: () => void;
 }) {
@@ -217,6 +224,7 @@ export function WorkspacePanel({
   const [treeWidth, setTreeWidth] = useState(() =>
     clamp(storedWidth(TREE_WIDTH_KEY, 230), 150, 360),
   );
+  const [resizing, setResizing] = useState(false);
   const [markdownView, setMarkdownView] = useState<"source" | "rendered">("source");
 
   const rootName = conversation.workspaceRoot
@@ -276,10 +284,14 @@ export function WorkspacePanel({
     setSelection(null);
     setComment("");
     setCommentFocus(false);
-    void loadDir("", true);
-    // The conversation id and workspace root identify this panel's tree.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation.id, conversation.workspaceRoot]);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadDir("", true);
+    // Load/refresh the root tree only while the panel is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, conversation.id, conversation.workspaceRoot]);
 
   const toggleDir = (path: string) => {
     setExpanded((current) => {
@@ -432,30 +444,40 @@ export function WorkspacePanel({
   };
 
   return (
-    <aside
-      className="workspace-panel flex h-full min-w-0 shrink-0 flex-col border-l"
+    <div
+      className="workspace-shell"
+      data-open={open ? "true" : "false"}
+      aria-hidden={!open}
+      inert={!open}
       style={
         {
-          borderColor: "var(--border)",
-          background: "var(--bg)",
           "--workspace-width": `${panelWidth}px`,
+          transition: resizing ? "none" : undefined,
         } as CSSProperties
       }
-      aria-label="Workspace files"
     >
-      <ResizeHandle
-        label="Resize workspace panel"
-        className="workspace-panel-resize"
-        onResize={(delta) =>
-          setPanelWidth((width) =>
-            clamp(
-              width - delta,
-              420,
-              Math.max(420, Math.min(900, window.innerWidth - 420)),
-            ),
-          )
-        }
-      />
+      <aside
+        className="workspace-panel flex h-full shrink-0 flex-col border-l"
+        style={{
+          borderColor: "var(--border)",
+          background: "var(--bg)",
+        }}
+        aria-label="Workspace files"
+      >
+        <ResizeHandle
+          label="Resize workspace panel"
+          className="workspace-panel-resize"
+          onResizingChange={setResizing}
+          onResize={(delta) =>
+            setPanelWidth((width) =>
+              clamp(
+                width - delta,
+                420,
+                Math.max(420, Math.min(900, window.innerWidth - 420)),
+              ),
+            )
+          }
+        />
       <header
         className="flex h-11 shrink-0 items-center gap-2 border-b px-3"
         style={{ borderColor: "var(--border)" }}
@@ -723,6 +745,7 @@ export function WorkspacePanel({
           )}
         </section>
       </div>
-    </aside>
+      </aside>
+    </div>
   );
 }
