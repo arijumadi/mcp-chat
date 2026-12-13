@@ -424,7 +424,43 @@ pub async fn build_messages(history: &[MessageWithParts]) -> (Vec<ChatMessage>, 
     }
 
     flush_tool_images(&mut messages, &mut pending_tool_images).await;
+    normalize_turn_sequence(&mut messages, start > 0);
     (messages, summary_text)
+}
+
+fn normalize_turn_sequence(messages: &mut Vec<ChatMessage>, compacted: bool) {
+    if compacted {
+        let first_non_tool = messages
+            .iter()
+            .position(|message| !matches!(message.role, ChatRole::Tool))
+            .unwrap_or(messages.len());
+        if first_non_tool > 0 {
+            messages.drain(..first_non_tool);
+        }
+        if matches!(messages.first().map(|m| m.role), Some(ChatRole::Assistant)) {
+            messages.insert(
+                0,
+                ChatMessage::text(
+                    ChatRole::User,
+                    "Continue from the conversation summary above.",
+                ),
+            );
+        }
+    }
+    let mut index = 0;
+    while index < messages.len() {
+        let has_tool_call = matches!(messages[index].role, ChatRole::Assistant)
+            && !messages[index].tool_calls().is_empty();
+        if has_tool_call {
+            let valid_prev =
+                index > 0 && matches!(messages[index - 1].role, ChatRole::User | ChatRole::Tool);
+            if !valid_prev {
+                messages.insert(index, ChatMessage::text(ChatRole::User, "Continue."));
+                index += 1;
+            }
+        }
+        index += 1;
+    }
 }
 
 pub fn text_parts(parts: &[Part]) -> String {
@@ -1917,5 +1953,68 @@ mod handoff_budget_tests {
             "exceeded the budget: {} chars",
             capped.chars().count()
         );
+    }
+}
+
+#[cfg(test)]
+mod build_messages_tests {
+    use super::build_messages;
+    use crate::llm::{ChatRole, ContentBlock};
+    use crate::models::{Message, MessageWithParts, Part};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn compacted_history_starting_on_assistant_tool_call_gets_preceding_user_turn() {
+        let msg = |id: &str, role: &str, kind: &str, payload: serde_json::Value| MessageWithParts {
+            message: Message {
+                id: id.into(),
+                conversation_id: "c1".into(),
+                role: role.into(),
+                created_at: 0,
+                status: "completed".into(),
+                error: None,
+            },
+            parts: vec![Part {
+                id: format!("p-{id}"),
+                message_id: id.into(),
+                idx: 0,
+                kind: kind.into(),
+                payload_json: payload.to_string(),
+            }],
+        };
+
+        let history = vec![
+            msg("u1", "user", "text", json!({"text": "first prompt"})),
+            msg(
+                "a1",
+                "assistant",
+                "tool_call",
+                json!({"callId": "call_1", "name": "bash", "args": {"command": "ls"}}),
+            ),
+            msg(
+                "t1",
+                "tool",
+                "tool_result",
+                json!({"callId": "call_1", "name": "bash", "ok": true, "content": "ok"}),
+            ),
+            msg("u2", "user", "text", json!({"text": "follow-up"})),
+            msg(
+                "s1",
+                "system",
+                "summary",
+                json!({"text": "Summary so far", "coversUntil": "u1"}),
+            ),
+        ];
+
+        let (messages, summary) = build_messages(&history).await;
+        assert_eq!(summary.as_deref(), Some("Summary so far"));
+        assert!(matches!(messages[0].role, ChatRole::User));
+        assert!(matches!(messages[1].role, ChatRole::Assistant));
+        assert!(matches!(
+            messages[1].content.first(),
+            Some(ContentBlock::ToolCall { id, .. }) if id == "call_1"
+        ));
+        assert!(matches!(messages[2].role, ChatRole::Tool));
+        assert!(matches!(messages[3].role, ChatRole::User));
     }
 }

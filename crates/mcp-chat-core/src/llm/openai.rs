@@ -314,7 +314,18 @@ fn json_fallback(body: &str) -> Result<DeltaStream> {
     Ok(Box::pin(futures::stream::iter(deltas)))
 }
 
+fn is_google_gemini_endpoint(base_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    parsed.host_str().is_some_and(|host| {
+        let lower = host.to_ascii_lowercase();
+        lower == "googleapis.com" || lower.ends_with(".googleapis.com")
+    })
+}
+
 fn build_body(req: &ChatRequest) -> Result<Value> {
+    let gemini_endpoint = is_google_gemini_endpoint(&req.base_url);
     let mut messages: Vec<Value> = Vec::new();
     if let Some(system) = req.system.as_deref().filter(|s| !s.trim().is_empty()) {
         messages.push(json!({"role": "system", "content": system}));
@@ -371,7 +382,16 @@ fn build_body(req: &ChatRequest) -> Result<Value> {
                                         "arguments": serde_json::to_string(&arguments).unwrap_or_else(|_| "{}".into()),
                                     }
                                 });
-                                if let Some(extra) = extra_content.filter(|v| !v.is_null()) {
+                                let extra = extra_content.filter(|v| !v.is_null()).or_else(|| {
+                                    gemini_endpoint.then(|| {
+                                        json!({
+                                            "google": {
+                                                "thought_signature": "skip_thought_signature_validator"
+                                            }
+                                        })
+                                    })
+                                });
+                                if let Some(extra) = extra {
                                     item["extra_content"] = extra;
                                 }
                                 item
@@ -662,5 +682,46 @@ mod tests {
             _ => None,
         });
         assert_eq!(start_extra, Some(sig));
+    }
+
+    #[test]
+    fn gemini_endpoint_fills_skip_thought_signature_validator_for_legacy_tool_calls() {
+        let make_request = |base_url: &str| ChatRequest {
+            kind: ProviderKind::OpenaiCompat,
+            base_url: base_url.into(),
+            api_key: None,
+            model: "gemini-4-hydrogen".into(),
+            system: None,
+            messages: vec![ChatMessage {
+                role: ChatRole::Assistant,
+                content: vec![ContentBlock::ToolCall {
+                    id: "call_legacy".into(),
+                    name: "bash".into(),
+                    arguments: json!({"command": "ls"}),
+                    extra_content: None,
+                }],
+            }],
+            tools: Vec::new(),
+            tool_choice: ToolChoice::Auto,
+            max_tokens: 1024,
+            temperature: None,
+            reasoning_effort: None,
+        };
+
+        let gemini = build_body(&make_request(
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        ))
+        .unwrap();
+        assert_eq!(
+            gemini["messages"][0]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            "skip_thought_signature_validator"
+        );
+
+        let generic = build_body(&make_request("https://api.openai.com/v1")).unwrap();
+        assert!(
+            generic["messages"][0]["tool_calls"][0]
+                .get("extra_content")
+                .is_none()
+        );
     }
 }

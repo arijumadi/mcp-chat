@@ -1586,8 +1586,23 @@ fn select_compaction_keep_start(
     if keep_start == 0 {
         keep_start = history.len().saturating_sub(2);
     }
-    while keep_start > 0 && history[keep_start].message.role == "tool" {
-        keep_start -= 1;
+    // Align the kept tail to a user turn so strict providers (such as Gemini)
+    // never see a compacted history starting mid-turn on an assistant
+    // function-call or orphaned tool-result turn.
+    let mut user_back = keep_start;
+    while user_back > 0 && history[user_back].message.role != "user" {
+        user_back -= 1;
+    }
+    if user_back > 0 {
+        keep_start = user_back;
+    } else if let Some(user_forward) =
+        (keep_start.max(1)..history.len()).find(|&index| history[index].message.role == "user")
+    {
+        keep_start = user_forward;
+    } else {
+        while keep_start > 0 && history[keep_start].message.role == "tool" {
+            keep_start -= 1;
+        }
     }
     if keep_start == 0 {
         return Err(CoreError::Message("Not enough history to compact.".into()));
@@ -2026,5 +2041,50 @@ mod tests {
         let call = invalid_tool_arguments_message(MCP_CALL_TOOL);
         assert!(call.contains("arguments object"));
         assert!(call.contains("mcp_get_tool_schema"));
+    }
+
+    #[test]
+    fn select_compaction_keep_start_aligns_on_user_boundary() {
+        let make = |id: &str, role: &str| crate::models::MessageWithParts {
+            message: crate::models::Message {
+                id: id.into(),
+                conversation_id: "c1".into(),
+                role: role.into(),
+                created_at: 0,
+                status: "completed".into(),
+                error: None,
+            },
+            parts: vec![crate::models::Part {
+                id: format!("p-{id}"),
+                message_id: id.into(),
+                idx: 0,
+                kind: "text".into(),
+                payload_json: json!({ "text": "x".repeat(4_000) }).to_string(),
+            }],
+        };
+        let history = vec![
+            make("m0", "user"),
+            make("m1", "assistant"),
+            make("m2", "tool"),
+            make("m3", "user"),
+            make("m4", "assistant"),
+            make("m5", "tool"),
+            make("m6", "user"),
+        ];
+        let keep_start = select_compaction_keep_start(&history, 1_500, 10_000).unwrap();
+        assert_eq!(history[keep_start].message.id, "m3");
+        assert_eq!(history[keep_start].message.role, "user");
+
+        let single_prior_user = vec![
+            make("u0", "user"),
+            make("a1", "assistant"),
+            make("t2", "tool"),
+            make("a3", "assistant"),
+            make("t4", "tool"),
+            make("u5", "user"),
+        ];
+        let keep_start = select_compaction_keep_start(&single_prior_user, 2_000, 10_000).unwrap();
+        assert_eq!(single_prior_user[keep_start].message.id, "u5");
+        assert_eq!(single_prior_user[keep_start].message.role, "user");
     }
 }
