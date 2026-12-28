@@ -47,7 +47,7 @@ function buildSegments(messages: MessageWithParts[]): {
           });
         }
       } else if (part.kind === "text") {
-        if (!partText(part)) continue;
+        if (!partText(part).trim()) continue;
         const tail = segments[segments.length - 1];
         if (tail?.kind === "prose") {
           tail.parts.push(part);

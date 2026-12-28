@@ -207,4 +207,15 @@ describe("MessageItem", () => {
       removeFakeScroll();
     }
   });
+
+  it("ignores whitespace-only assistant text parts and keeps Thinking visible while streaming", () => {
+    const streaming = {
+      ...message("assistant", [part("ws", "text", { text: "\n\n" })]),
+      status: "streaming",
+    };
+    const { container } = render(<MessageItem message={streaming} canRetry={false} />);
+
+    expect(container.querySelectorAll("[data-markdown-copy]")).toHaveLength(0);
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+  });
 });
