@@ -450,4 +450,52 @@ describe("AssistantTurn", () => {
     );
     expect(screen.getByText("Result is 3.")).toBeInTheDocument();
   });
+
+  it("ignores whitespace-only text parts so reasoning and tool calls stay in one work group", () => {
+    const messages = [
+      assistant("m1", [
+        part("r1", "reasoning", { text: "step one thought" }),
+        part("ws1", "text", { text: "\n\n" }),
+        part("t1", "tool_call", {
+          callId: "call1",
+          name: "echo",
+          server: "Mock",
+          args: { text: "one" },
+          state: "completed",
+        }),
+      ]),
+      assistant("m2", [
+        part("r2", "reasoning", { text: "step two thought" }),
+        part("ws2", "text", { text: "   \n  " }),
+        part("t2", "tool_call", {
+          callId: "call2",
+          name: "add",
+          server: "Mock",
+          args: { a: 1, b: 2 },
+          state: "completed",
+        }),
+      ]),
+      assistant("m3", [part("final", "text", { text: "Final answer." })]),
+    ];
+
+    const { container } = render(<AssistantTurn messages={messages} canRetry={false} />);
+
+    const summary = screen.getByRole("button", { name: /Used 2 tools/ });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /thought/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Used 1 tool/ })).not.toBeInTheDocument();
+    expect(container.querySelectorAll("[data-markdown-copy]")).toHaveLength(1);
+    expect(screen.getByText("Final answer.")).toBeInTheDocument();
+
+    fireEvent.click(summary);
+    const rows = Array.from(
+      container.querySelectorAll("button"),
+    )
+      .slice(1)
+      .map((button) => button.textContent ?? "");
+    expect(rows[0]).toContain("Thought");
+    expect(rows[1]).toContain("echo");
+    expect(rows[2]).toContain("Thought");
+    expect(rows[3]).toContain("add");
+  });
 });

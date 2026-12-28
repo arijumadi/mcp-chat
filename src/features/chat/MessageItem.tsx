@@ -165,7 +165,9 @@ export const MessageItem = memo(function MessageItem({
 
   const parts = partsOverride ?? message.parts;
   const streaming = message.status === "streaming";
-  const textParts = parts.filter((part) => part.kind === "text");
+  const textParts = parts.filter(
+    (part) => part.kind === "text" && partText(part).trim().length > 0,
+  );
   const copyText = textParts
     .map(partText)
     .join("\n\n")
@@ -203,7 +205,9 @@ export const MessageItem = memo(function MessageItem({
   };
   const lastTextId = textParts.at(-1)?.id ?? null;
   const hasVisible = parts.some((part) =>
-    ["text", "reasoning", "tool_call", "error", "summary"].includes(part.kind),
+    part.kind === "text"
+      ? partText(part).trim().length > 0
+      : ["reasoning", "tool_call", "error", "summary"].includes(part.kind),
   );
 
   return (
@@ -212,7 +216,7 @@ export const MessageItem = memo(function MessageItem({
       {parts.map((part) => {
         if (part.kind === "text") {
           const text = partText(part);
-          if (!text) return null;
+          if (!text.trim()) return null;
           return (
             <div key={part.id} className="relative" data-markdown-copy>
               <Markdown
