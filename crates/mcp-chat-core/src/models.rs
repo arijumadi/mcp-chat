@@ -269,28 +269,49 @@ pub struct SearchHit {
 pub struct Usage {
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    #[serde(default)]
+    pub cached_tokens: i64,
+    #[serde(default)]
+    pub cache_creation_tokens: i64,
 }
 
 impl Usage {
-    /// Accepts both OpenAI (`prompt_tokens`/`completion_tokens`) and Anthropic
-    /// (`input_tokens`/`output_tokens`) shapes.
+    /// Accepts both OpenAI (`prompt_tokens`/`completion_tokens`, plus
+    /// `prompt_tokens_details.cached_tokens`) and Anthropic (`input_tokens`/
+    /// `output_tokens`, plus `cache_read_input_tokens` and
+    /// `cache_creation_input_tokens`) shapes. On Anthropic, `input_tokens`
+    /// excludes cached tokens, so they are added to report the real prompt size.
     pub fn from_json(value: &Value) -> Option<Self> {
-        let prompt = value
-            .get("prompt_tokens")
-            .or_else(|| value.get("input_tokens"))
+        let openai_prompt = value.get("prompt_tokens").and_then(Value::as_i64);
+        let anthropic_input = value.get("input_tokens").and_then(Value::as_i64);
+        let cached = value
+            .get("prompt_tokens_details")
+            .and_then(|details| details.get("cached_tokens"))
+            .or_else(|| value.get("cached_tokens"))
+            .or_else(|| value.get("cache_read_input_tokens"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
+        let cache_creation = value
+            .get("cache_creation_input_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let prompt = match openai_prompt {
+            Some(tokens) => tokens,
+            None => anthropic_input.unwrap_or(0) + cached + cache_creation,
+        };
         let completion = value
             .get("completion_tokens")
             .or_else(|| value.get("output_tokens"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        if prompt == 0 && completion == 0 {
+        if prompt == 0 && completion == 0 && cached == 0 && cache_creation == 0 {
             None
         } else {
             Some(Self {
                 prompt_tokens: prompt,
                 completion_tokens: completion,
+                cached_tokens: cached,
+                cache_creation_tokens: cache_creation,
             })
         }
     }
@@ -381,4 +402,45 @@ pub enum PartPayload {
         text: String,
         covers_until: String,
     },
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::Usage;
+    use serde_json::json;
+
+    #[test]
+    fn parses_openai_and_gateway_cached_tokens_without_double_counting() {
+        let usage = Usage::from_json(&json!({
+            "prompt_tokens": 288,
+            "completion_tokens": 9,
+            "prompt_tokens_details": { "cached_tokens": 256 },
+            "cache_creation_input_tokens": 0
+        }))
+        .unwrap();
+        assert_eq!(usage.prompt_tokens, 288);
+        assert_eq!(usage.completion_tokens, 9);
+        assert_eq!(usage.cached_tokens, 256);
+        assert_eq!(usage.cache_creation_tokens, 0);
+    }
+
+    #[test]
+    fn parses_anthropic_cache_tokens_into_total_prompt_tokens() {
+        let usage = Usage::from_json(&json!({
+            "input_tokens": 10,
+            "output_tokens": 42,
+            "cache_read_input_tokens": 1000,
+            "cache_creation_input_tokens": 200
+        }))
+        .unwrap();
+        assert_eq!(usage.prompt_tokens, 1210);
+        assert_eq!(usage.completion_tokens, 42);
+        assert_eq!(usage.cached_tokens, 1000);
+        assert_eq!(usage.cache_creation_tokens, 200);
+    }
+
+    #[test]
+    fn returns_none_for_empty_usage() {
+        assert!(Usage::from_json(&json!({})).is_none());
+    }
 }

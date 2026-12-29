@@ -430,6 +430,7 @@ fn build_body(req: &ChatRequest) -> Result<Value> {
         "model": req.model,
         "messages": messages,
         "stream": true,
+        "stream_options": { "include_usage": true },
         "max_tokens": req.max_tokens.max(1),
     });
     if let Some(temperature) = req.temperature {
@@ -723,5 +724,6 @@ mod tests {
                 .get("extra_content")
                 .is_none()
         );
+        assert_eq!(generic["stream_options"]["include_usage"], true);
     }
 }

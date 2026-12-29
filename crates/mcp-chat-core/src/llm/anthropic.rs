@@ -57,6 +57,8 @@ impl Provider for AnthropicProvider {
             emitted_end: HashSet::new(),
             input_tokens: 0,
             output_tokens: 0,
+            cached_tokens: 0,
+            cache_creation_tokens: 0,
             finish: None,
             done: false,
         };
@@ -76,6 +78,8 @@ struct AnthropicState {
     emitted_end: HashSet<usize>,
     input_tokens: i64,
     output_tokens: i64,
+    cached_tokens: i64,
+    cache_creation_tokens: i64,
     finish: Option<FinishReason>,
     done: bool,
 }
@@ -139,6 +143,8 @@ fn handle_event(state: &mut AnthropicState, event: SseEvent) {
                 .and_then(Usage::from_json)
             {
                 state.input_tokens = usage.prompt_tokens;
+                state.cached_tokens = usage.cached_tokens;
+                state.cache_creation_tokens = usage.cache_creation_tokens;
             }
         }
         "content_block_start" => {
@@ -241,6 +247,8 @@ fn handle_event(state: &mut AnthropicState, event: SseEvent) {
             state.pending.push_back(Ok(Delta::Usage(Usage {
                 prompt_tokens: state.input_tokens,
                 completion_tokens: state.output_tokens,
+                cached_tokens: state.cached_tokens,
+                cache_creation_tokens: state.cache_creation_tokens,
             })));
         }
         "message_stop" => {
