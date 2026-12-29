@@ -480,7 +480,6 @@ pub fn text_parts(parts: &[Part]) -> String {
 pub fn estimate_tokens(messages: &[ChatMessage], tools: &[ToolDef], system: Option<&str>) -> usize {
     let mut chars = system.map(|s| s.chars().count()).unwrap_or(0);
     for message in messages {
-        chars += message.text_content().chars().count();
         for block in &message.content {
             match block {
                 ContentBlock::ToolCall {
@@ -2016,5 +2015,22 @@ mod build_messages_tests {
         ));
         assert!(matches!(messages[2].role, ChatRole::Tool));
         assert!(matches!(messages[3].role, ChatRole::User));
+    }
+
+    #[test]
+    fn estimate_tokens_counts_text_blocks_once() {
+        use super::estimate_tokens;
+        use crate::llm::ChatMessage;
+
+        let text = "a".repeat(400);
+        let messages = vec![
+            ChatMessage::text(ChatRole::User, text.clone()),
+            ChatMessage::text(ChatRole::Assistant, text),
+        ];
+        // 800 chars / 4 = 200 tokens (previously 1600 / 4 = 400).
+        assert_eq!(estimate_tokens(&messages, &[], None), 200);
+
+        let system = "s".repeat(400);
+        assert_eq!(estimate_tokens(&messages, &[], Some(&system)), 300);
     }
 }
