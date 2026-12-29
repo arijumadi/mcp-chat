@@ -278,4 +278,27 @@ describe("Composer", () => {
     const hint = screen.getByText("Esc to stop");
     expect(hint).toHaveClass("hidden", "sm:inline");
   });
+
+  it("shows cache hit percentage when cachedTokens is reported", () => {
+    useApp.setState({
+      providers: [provider],
+      status: "idle",
+      step: null,
+      usage: {
+        type: "usage",
+        conversationId: conversation.id,
+        promptTokens: 288,
+        completionTokens: 9,
+        contextWindow: 128_000,
+        cachedTokens: 256,
+      },
+      limitReached: false,
+      continueTurn: vi.fn(),
+      draft: "",
+      pendingAttachments: [],
+    });
+
+    render(<Composer conversation={conversation} />);
+    expect(screen.getByText(/cache 89%/)).toBeInTheDocument();
+  });
 });

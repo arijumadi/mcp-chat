@@ -679,6 +679,10 @@ export function Composer({ conversation }: { conversation: Conversation | null }
                     <>
                       {active && step ? <span className="sm:hidden"> · </span> : null}
                       {`ctx ~${formatTokens(usage.promptTokens)} / ${formatTokens(usage.contextWindow)}${
+                        usage.cachedTokens && usage.cachedTokens > 0 && usage.promptTokens > 0
+                          ? ` · cache ${Math.min(100, Math.round((usage.cachedTokens / usage.promptTokens) * 100))}%`
+                          : ""
+                      }${
                         usage.completionTokens > 0
                           ? ` · out ${formatTokens(usage.completionTokens)}`
                           : ""

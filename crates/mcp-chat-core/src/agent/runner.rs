@@ -450,6 +450,7 @@ async fn drive(
             prompt_tokens: estimate as i64,
             completion_tokens: 0,
             context_window: resolved.context_window,
+            cached_tokens: None,
         });
 
         let request = ChatRequest {
@@ -1037,6 +1038,7 @@ async fn run_stream(
                     },
                     completion_tokens: usage.completion_tokens,
                     context_window,
+                    cached_tokens: (usage.cached_tokens > 0).then_some(usage.cached_tokens),
                 });
                 usage_emitted = true;
             }
@@ -1186,6 +1188,7 @@ async fn run_stream(
                 prompt_tokens,
                 completion_tokens: completion,
                 context_window,
+                cached_tokens: None,
             });
         }
     }

@@ -305,6 +305,7 @@ export interface UsageEvent {
   promptTokens: number;
   completionTokens: number;
   contextWindow: number;
+  cachedTokens?: number;
 }
 
 export interface ApprovalEvent {

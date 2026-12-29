@@ -83,6 +83,8 @@ pub enum CoreEvent {
         prompt_tokens: i64,
         completion_tokens: i64,
         context_window: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cached_tokens: Option<i64>,
     },
     Step {
         conversation_id: String,
@@ -214,9 +216,11 @@ mod tests {
             prompt_tokens: 1200,
             completion_tokens: 34,
             context_window: 128_000,
+            cached_tokens: Some(800),
         };
         let value = serde_json::to_value(usage).unwrap();
         assert_eq!(value["promptTokens"], 1200);
         assert_eq!(value["contextWindow"], 128_000);
+        assert_eq!(value["cachedTokens"], 800);
     }
 }
