@@ -112,6 +112,7 @@ pub fn run() {
             commands::chat::steer_message,
             commands::workspace::list_workspace_dir,
             commands::workspace::read_workspace_file,
+            commands::workspace::read_local_file,
             commands::chat::regenerate,
             commands::chat::continue_turn,
             commands::chat::revert_message,

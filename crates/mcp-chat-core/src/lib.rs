@@ -11,6 +11,7 @@ pub mod db;
 pub mod error;
 pub mod events;
 pub mod llm;
+pub mod local_file;
 pub mod mcp;
 pub mod models;
 pub mod secrets;

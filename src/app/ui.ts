@@ -8,10 +8,14 @@ interface UiState {
   quickOpen: boolean;
   /** The command palette; null when closed. */
   palette: { page: PalettePage; query: string } | null;
+  /** Read-only preview modal for a clicked `file://` link; null when closed. */
+  filePreview: { url: string } | null;
   openQuick: () => void;
   closeQuick: () => void;
   openPalette: (page?: PalettePage, query?: string) => void;
   closePalette: () => void;
+  openFilePreview: (url: string) => void;
+  closeFilePreview: () => void;
 }
 
 /**
@@ -21,10 +25,14 @@ interface UiState {
 export const useUi = create<UiState>((set) => ({
   quickOpen: false,
   palette: null,
+  filePreview: null,
   // Only one overlay at a time.
-  openQuick: () => set({ quickOpen: true, palette: null }),
+  openQuick: () => set({ quickOpen: true, palette: null, filePreview: null }),
   closeQuick: () => set({ quickOpen: false }),
   openPalette: (page = "root", query = "") =>
-    set({ palette: { page, query }, quickOpen: false }),
+    set({ palette: { page, query }, quickOpen: false, filePreview: null }),
   closePalette: () => set({ palette: null }),
+  openFilePreview: (url) =>
+    set({ filePreview: { url }, quickOpen: false, palette: null }),
+  closeFilePreview: () => set({ filePreview: null }),
 }));

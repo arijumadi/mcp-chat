@@ -26,7 +26,7 @@ Most AI tools force a compromise: either a walled-garden cloud SaaS where your c
 - **Switch agents without losing your thread** — Moving from Antigravity to OpenCode mid-task? Jarvis summarizes objectives, decisions, and touched files into a structured handoff so the next agent picks up cleanly without leaking stale processes.
 - **Approval-first safety** — Read-only calls can run smoothly; file edits preview unified diffs before approval; and dangerous shell commands always pause for confirmation even in Auto mode.
 - **Zero telemetry, zero cloud lock-in** — Transcripts, tool outputs, and attachments live locally in SQLite (WAL mode). No accounts, no analytics, no crash reporters.
-- **Built for real multi-step work** — Adjustable reasoning effort (Default → Max), context compaction, turn steering, background subagents, workspace file tree with inline line-range comments, and bundled office skills.
+- **Built for real multi-step work** — Adjustable reasoning effort (Default → Max), context compaction, turn steering, background subagents, workspace file tree with inline line-range comments, read-only `file://` preview modal (confined to the chat workspace and Antigravity `brain/` artifact folders), and bundled office skills.
 
 ---
 

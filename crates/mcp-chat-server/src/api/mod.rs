@@ -142,6 +142,7 @@ pub async fn dispatch(state: &AppState, command: &str, args: Value) -> Result<Va
         // --- workspace, attachments, settings, skills, updates --------------
         "list_workspace_dir" => misc::list_workspace_dir(state, args).await,
         "read_workspace_file" => misc::read_workspace_file(state, args).await,
+        "read_local_file" => misc::read_local_file(state, args).await,
         "stage_attachments" => misc::stage_attachments(state, args).await,
         "stage_attachment_bytes" => misc::stage_attachment_bytes(state, args).await,
         "stage_attachment_upload" => misc::stage_attachment_upload(state, args).await,

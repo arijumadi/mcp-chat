@@ -226,3 +226,21 @@ pub async fn read_workspace_file(
         data_url: None,
     })
 }
+
+#[tauri::command]
+pub async fn read_local_file(
+    state: State<'_, AppState>,
+    url: String,
+    conversation_id: Option<String>,
+) -> CmdResult<mcp_chat_core::local_file::LocalFilePreview> {
+    let mut roots = mcp_chat_core::local_file::default_artifact_roots();
+    if let Some(id) = conversation_id
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        if let Ok(root) = workspace_root(&state, id).await {
+            roots.push(root);
+        }
+    }
+    mcp_chat_core::local_file::read_local_file_url(&url, &roots).await
+}
