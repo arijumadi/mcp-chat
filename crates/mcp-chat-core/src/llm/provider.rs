@@ -91,6 +91,7 @@ pub struct ChatMessage {
 #[derive(Debug, Clone)]
 pub enum ContentBlock {
     Text(String),
+    Reasoning(String),
     Image {
         media_type: String,
         data: String,
@@ -128,6 +129,17 @@ impl ChatMessage {
             .join("")
     }
 
+    pub fn reasoning_content(&self) -> String {
+        self.content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Reasoning(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
     pub fn tool_calls(&self) -> Vec<(String, String, Value, Option<Value>)> {
         self.content
             .iter()
@@ -152,6 +164,23 @@ impl ChatMessage {
 #[async_trait]
 pub trait Provider: Send + Sync {
     async fn stream(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream>;
+}
+
+/// True when an OpenAI-compatible request targets DeepSeek (either by model ID
+/// or by `deepseek.com` host), where keeping prior `reasoning_content` matches
+/// OpenCode's cache-preserving replay behavior without breaking strict
+/// non-DeepSeek gateways.
+pub fn is_deepseek_openai(kind: crate::models::ProviderKind, base_url: &str, model: &str) -> bool {
+    if kind != crate::models::ProviderKind::OpenaiCompat {
+        return false;
+    }
+    if model.to_ascii_lowercase().contains("deepseek") {
+        return true;
+    }
+    url::Url::parse(base_url.trim())
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(|host| host.to_ascii_lowercase()))
+        .is_some_and(|host| host == "deepseek.com" || host.ends_with(".deepseek.com"))
 }
 
 pub fn http_client() -> Result<reqwest::Client> {

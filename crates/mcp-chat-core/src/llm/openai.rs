@@ -326,6 +326,7 @@ fn is_google_gemini_endpoint(base_url: &str) -> bool {
 
 fn build_body(req: &ChatRequest) -> Result<Value> {
     let gemini_endpoint = is_google_gemini_endpoint(&req.base_url);
+    let deepseek = crate::llm::provider::is_deepseek_openai(req.kind, &req.base_url, &req.model);
     let mut messages: Vec<Value> = Vec::new();
     if let Some(system) = req.system.as_deref().filter(|s| !s.trim().is_empty()) {
         messages.push(json!({"role": "system", "content": system}));
@@ -365,10 +366,17 @@ fn build_body(req: &ChatRequest) -> Result<Value> {
             ChatRole::Assistant => {
                 let text = message.text_content();
                 let calls = message.tool_calls();
+                let reasoning = message.reasoning_content();
+                if text.is_empty() && calls.is_empty() {
+                    continue;
+                }
                 let mut object = json!({
                     "role": "assistant",
                     "content": if text.is_empty() { Value::Null } else { Value::String(text) },
                 });
+                if deepseek && !reasoning.is_empty() {
+                    object["reasoning_content"] = json!(reasoning);
+                }
                 if !calls.is_empty() {
                     object["tool_calls"] = Value::Array(
                         calls
@@ -725,5 +733,83 @@ mod tests {
                 .is_none()
         );
         assert_eq!(generic["stream_options"]["include_usage"], true);
+    }
+
+    #[test]
+    fn replays_reasoning_content_only_for_deepseek_and_skips_reasoning_only_messages() {
+        let make_request = |base_url: &str, model: &str| ChatRequest {
+            kind: ProviderKind::OpenaiCompat,
+            base_url: base_url.into(),
+            api_key: None,
+            model: model.into(),
+            system: None,
+            messages: vec![
+                ChatMessage::text(ChatRole::User, "first"),
+                ChatMessage {
+                    role: ChatRole::Assistant,
+                    content: vec![ContentBlock::Reasoning("dropped orphan".into())],
+                },
+                ChatMessage {
+                    role: ChatRole::Assistant,
+                    content: vec![
+                        ContentBlock::Reasoning("step one reasoning".into()),
+                        ContentBlock::ToolCall {
+                            id: "call_1".into(),
+                            name: "bash".into(),
+                            arguments: json!({"command": "ls"}),
+                            extra_content: None,
+                        },
+                    ],
+                },
+                ChatMessage {
+                    role: ChatRole::Tool,
+                    content: vec![ContentBlock::ToolResult {
+                        call_id: "call_1".into(),
+                        name: "bash".into(),
+                        content: "ok".into(),
+                        is_error: false,
+                    }],
+                },
+                ChatMessage {
+                    role: ChatRole::Assistant,
+                    content: vec![
+                        ContentBlock::Reasoning("final reasoning".into()),
+                        ContentBlock::Text("done".into()),
+                    ],
+                },
+                ChatMessage::text(ChatRole::User, "follow-up"),
+            ],
+            tools: Vec::new(),
+            tool_choice: ToolChoice::Auto,
+            max_tokens: 1024,
+            temperature: None,
+            reasoning_effort: None,
+        };
+
+        // DeepSeek model on Vercel gateway keeps reasoning across turns and skips orphan reasoning-only msg.
+        let deepseek_body = build_body(&make_request(
+            "https://ai-gateway.vercel.sh/v1",
+            "deepseek/deepseek-v4.1-flash-1214",
+        ))
+        .unwrap();
+        let msgs = deepseek_body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 5);
+        assert_eq!(msgs[1]["reasoning_content"], "step one reasoning");
+        assert_eq!(msgs[3]["reasoning_content"], "final reasoning");
+
+        // Official DeepSeek endpoint matches by host even with custom model alias.
+        let host_body =
+            build_body(&make_request("https://api.deepseek.com/v1", "custom-alias")).unwrap();
+        assert_eq!(
+            host_body["messages"][1]["reasoning_content"],
+            "step one reasoning"
+        );
+
+        // Non-DeepSeek models omit reasoning_content and still skip orphan reasoning-only msg.
+        let other_body = build_body(&make_request("https://api.openai.com/v1", "gpt-5")).unwrap();
+        let other_msgs = other_body["messages"].as_array().unwrap();
+        assert_eq!(other_msgs.len(), 5);
+        assert!(other_msgs[1].get("reasoning_content").is_none());
+        assert!(other_msgs[3].get("reasoning_content").is_none());
     }
 }

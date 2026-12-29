@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::ChatEngine;
-use crate::agent::context::{build_messages, estimate_tokens};
+use crate::agent::context::{build_messages, estimate_tokens, strip_reasoning};
 use crate::agent::permissions::Effect;
 use crate::agent::tools::{
     MCP_CALL_TOOL, MCP_EXECUTE, MCP_SEARCH_TOOLS, ToolExecRequest, builtin_default_effect,
@@ -380,6 +380,13 @@ async fn drive(
 
         let history = messages::list_for_conversation(&engine.db.pool, conversation_id).await?;
         let (mut chat_messages, summary) = build_messages(&history).await;
+        if !crate::llm::provider::is_deepseek_openai(
+            resolved.kind,
+            &resolved.base_url,
+            &resolved.model,
+        ) {
+            strip_reasoning(&mut chat_messages);
+        }
         let mut system = crate::agent::prompt::compose_system(
             resolved.system.clone(),
             &runtime_note,
@@ -429,6 +436,13 @@ async fn drive(
                         messages::list_for_conversation(&engine.db.pool, conversation_id).await?;
                     let (messages, summary) = build_messages(&history).await;
                     chat_messages = messages;
+                    if !crate::llm::provider::is_deepseek_openai(
+                        resolved.kind,
+                        &resolved.base_url,
+                        &resolved.model,
+                    ) {
+                        strip_reasoning(&mut chat_messages);
+                    }
                     system = crate::agent::prompt::compose_system(
                         resolved.system.clone(),
                         &runtime_note,
@@ -1680,6 +1694,10 @@ async fn compact(
     // the request prefix so providers with prefix caching can reuse it. The
     // compaction instruction is appended after that prefix.
     let (mut older_messages, _) = build_messages(&history[..keep_start]).await;
+    if !crate::llm::provider::is_deepseek_openai(resolved.kind, &resolved.base_url, &resolved.model)
+    {
+        strip_reasoning(&mut older_messages);
+    }
     if older_messages.is_empty() {
         return Err(CoreError::Message("Nothing to summarize.".into()));
     }
@@ -1778,9 +1796,15 @@ pub async fn context_status(
     let conversation = conversations::get(&engine.db.pool, conversation_id).await?;
     let (registry, _defaults, tool_defs, _slugs, tool_mode) =
         load_tools(&engine, &conversation).await;
-    let (_, _, _, context_window, _) = engine.resolve(&conversation).await?;
+    let (provider, model, _, context_window, _) = engine.resolve(&conversation).await?;
     let history = messages::list_for_conversation(&engine.db.pool, conversation_id).await?;
-    let (chat_messages, summary) = build_messages(&history).await;
+    let (mut chat_messages, summary) = build_messages(&history).await;
+    let include_reasoning = ProviderKind::parse(&provider.kind).is_some_and(|kind| {
+        crate::llm::provider::is_deepseek_openai(kind, &provider.base_url, &model)
+    });
+    if !include_reasoning {
+        strip_reasoning(&mut chat_messages);
+    }
     let runtime_note =
         crate::agent::prompt::runtime_context(&engine.db.pool, &engine.output_dir, conversation_id)
             .await
@@ -1871,6 +1895,9 @@ async fn summarize_older_with_provider(
         return Ok(None);
     };
     let (mut older_messages, _) = build_messages(older).await;
+    if !crate::llm::provider::is_deepseek_openai(kind, &provider.base_url, &model) {
+        strip_reasoning(&mut older_messages);
+    }
     if older_messages.is_empty() {
         return Ok(None);
     }

@@ -296,6 +296,14 @@ pub async fn build_messages(history: &[MessageWithParts]) -> (Vec<ChatMessage>, 
                                 }
                             }
                         }
+                        "reasoning" => {
+                            if let Some(text) = part.payload().get("text").and_then(|v| v.as_str())
+                            {
+                                if !text.is_empty() {
+                                    blocks.push(ContentBlock::Reasoning(text.to_owned()));
+                                }
+                            }
+                        }
                         "tool_call" => {
                             let payload = part.payload();
                             let call_id = payload
@@ -329,7 +337,10 @@ pub async fn build_messages(history: &[MessageWithParts]) -> (Vec<ChatMessage>, 
                         _ => {}
                     }
                 }
-                if blocks.is_empty() {
+                let has_output = blocks
+                    .iter()
+                    .any(|block| !matches!(block, ContentBlock::Reasoning(_)));
+                if !has_output {
                     continue;
                 }
                 messages.push(ChatMessage {
@@ -477,6 +488,14 @@ pub fn text_parts(parts: &[Part]) -> String {
         .join("")
 }
 
+pub fn strip_reasoning(messages: &mut [ChatMessage]) {
+    for message in messages {
+        message
+            .content
+            .retain(|block| !matches!(block, ContentBlock::Reasoning(_)));
+    }
+}
+
 pub fn estimate_tokens(messages: &[ChatMessage], tools: &[ToolDef], system: Option<&str>) -> usize {
     let mut chars = system.map(|s| s.chars().count()).unwrap_or(0);
     for message in messages {
@@ -497,7 +516,9 @@ pub fn estimate_tokens(messages: &[ChatMessage], tools: &[ToolDef], system: Opti
                 ContentBlock::ToolResult { content, .. } => {
                     chars += content.chars().count();
                 }
-                ContentBlock::Text(text) => chars += text.chars().count(),
+                ContentBlock::Text(text) | ContentBlock::Reasoning(text) => {
+                    chars += text.chars().count();
+                }
                 ContentBlock::Image { data, .. } => chars += data.len().min(24_000),
             }
         }
@@ -2032,5 +2053,72 @@ mod build_messages_tests {
 
         let system = "s".repeat(400);
         assert_eq!(estimate_tokens(&messages, &[], Some(&system)), 300);
+    }
+
+    #[test]
+    fn strip_reasoning_removes_only_reasoning_blocks_and_updates_estimate() {
+        use super::{estimate_tokens, strip_reasoning};
+        use crate::llm::ChatMessage;
+
+        let mut messages = vec![ChatMessage {
+            role: ChatRole::Assistant,
+            content: vec![
+                ContentBlock::Reasoning("r".repeat(400)),
+                ContentBlock::Text("t".repeat(400)),
+            ],
+        }];
+        assert_eq!(estimate_tokens(&messages, &[], None), 200);
+        strip_reasoning(&mut messages);
+        assert_eq!(estimate_tokens(&messages, &[], None), 100);
+        assert_eq!(messages[0].text_content().len(), 400);
+        assert!(messages[0].reasoning_content().is_empty());
+    }
+
+    #[tokio::test]
+    async fn build_messages_keeps_reasoning_with_output_and_skips_reasoning_only_assistant() {
+        let msg = |id: &str, role: &str, parts: Vec<(&str, serde_json::Value)>| MessageWithParts {
+            message: Message {
+                id: id.into(),
+                conversation_id: "c1".into(),
+                role: role.into(),
+                created_at: 0,
+                status: "completed".into(),
+                error: None,
+            },
+            parts: parts
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (kind, payload))| Part {
+                    id: format!("p-{id}-{idx}"),
+                    message_id: id.into(),
+                    idx: idx as i64,
+                    kind: kind.into(),
+                    payload_json: payload.to_string(),
+                })
+                .collect(),
+        };
+
+        let history = vec![
+            msg("u1", "user", vec![("text", json!({"text": "hi"}))]),
+            msg(
+                "a_cut",
+                "assistant",
+                vec![("reasoning", json!({"text": "interrupted thought"}))],
+            ),
+            msg(
+                "a1",
+                "assistant",
+                vec![
+                    ("reasoning", json!({"text": "think 1"})),
+                    ("text", json!({"text": "answer 1"})),
+                ],
+            ),
+            msg("u2", "user", vec![("text", json!({"text": "next"}))]),
+        ];
+
+        let (messages, _) = build_messages(&history).await;
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[1].reasoning_content(), "think 1");
+        assert_eq!(messages[1].text_content(), "answer 1");
     }
 }
