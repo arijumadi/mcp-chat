@@ -3,6 +3,7 @@ import { useApp } from "@/app/store";
 import { useUi } from "@/app/ui";
 import { Sidebar } from "@/components/Sidebar";
 import { QuickSwitcher } from "@/components/QuickSwitcher";
+import { FilePreviewModal } from "@/components/FilePreviewModal";
 import { Toasts } from "@/components/Toasts";
 import { ChatView } from "@/features/chat/ChatView";
 import { ApprovalModal } from "@/features/chat/ApprovalModal";
@@ -77,6 +78,7 @@ export default function App() {
       <ApprovalModal />
       <CompactDialog />
       <InputRequestModal />
+      <FilePreviewModal />
       <Toasts />
     </div>
   );

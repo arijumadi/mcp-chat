@@ -11,6 +11,7 @@ import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
 import { call } from "@/lib/ipc";
 import { useApp } from "@/app/store";
+import { useUi } from "@/app/ui";
 import { useSmoothText } from "@/features/chat/useSmoothText";
 
 function languageOf(children: ReactNode): string | null {
@@ -78,6 +79,10 @@ const components: Components = {
         onClick={(event) => {
           event.preventDefault();
           if (!href) return;
+          if (/^file:/i.test(href)) {
+            useUi.getState().openFilePreview(href);
+            return;
+          }
           void call("open_external", { url: href }).catch((error) => {
             toast(String(error), "error");
           });
@@ -93,7 +98,7 @@ const components: Components = {
 };
 
 function safeUrl(url: string): string {
-  if (/^(https?:|mailto:)/i.test(url)) return url;
+  if (/^(https?:|mailto:|file:)/i.test(url)) return url;
   return "";
 }
 

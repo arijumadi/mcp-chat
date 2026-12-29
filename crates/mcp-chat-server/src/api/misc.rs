@@ -251,6 +251,30 @@ pub async fn read_workspace_file(state: &AppState, args: Value) -> Result<Value,
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ReadLocalFile {
+    #[serde(default)]
+    conversation_id: Option<String>,
+    url: String,
+}
+
+pub async fn read_local_file(state: &AppState, args: Value) -> Result<Value, String> {
+    let params: ReadLocalFile = parse(args)?;
+    let mut roots = mcp_chat_core::local_file::default_artifact_roots();
+    if let Some(conversation_id) = params
+        .conversation_id
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        if let Ok(root) = conversation_root(state, conversation_id).await {
+            roots.push(root);
+        }
+    }
+    let preview = mcp_chat_core::local_file::read_local_file_url(&params.url, &roots).await?;
+    to_value(preview)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct StageAttachments {
     paths: Vec<String>,
 }

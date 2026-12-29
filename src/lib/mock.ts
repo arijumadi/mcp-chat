@@ -916,6 +916,18 @@ export function installMock(): void {
         conversations.splice(0);
         messages.clear();
         return null;
+      case "read_local_file": {
+        const url = String(args.url ?? "");
+        return {
+          path: url.replace(/^file:\/\//i, "").replace(/#.*$/, ""),
+          content: "# Demo artifact\n\nPreviewed directly from disk without repeating it in chat.\n",
+          size: 74,
+          truncated: false,
+          binary: false,
+          mime: null,
+          dataUrl: null,
+        };
+      }
       case "open_external":
       case "open_data_dir":
         return null;
